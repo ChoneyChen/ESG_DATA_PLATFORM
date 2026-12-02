@@ -10,7 +10,7 @@
 |---|---|
 | [ClauseESG/pyproject.toml](../../ClauseESG/pyproject.toml) | 源码/配置；职责见模块设计 |
 | [ClauseESG/src/esg_clauses/__init__.py](../../ClauseESG/src/esg_clauses/__init__.py) | Clause contracts and their independent repository interface. |
-| [ClauseESG/src/esg_clauses/attribute_templates.py](../../ClauseESG/src/esg_clauses/attribute_templates.py) | Authoring starting points, copied into a clause; readers consume the saved clause only. |
+| [ClauseESG/src/esg_clauses/attribute_templates.py](../../ClauseESG/src/esg_clauses/attribute_templates.py) | Defaults for clause authoring and the optional printed denominator of a quantitative observation. |
 | [ClauseESG/src/esg_clauses/attributes.py](../../ClauseESG/src/esg_clauses/attributes.py) | One clause-owned definition per reported attribute, independent of display columns. |
 | [ClauseESG/src/esg_clauses/base.py](../../ClauseESG/src/esg_clauses/base.py) | 源码/配置；职责见模块设计 |
 | [ClauseESG/src/esg_clauses/catalog.py](../../ClauseESG/src/esg_clauses/catalog.py) | Public clause navigation contracts contain identities, never storage paths. |

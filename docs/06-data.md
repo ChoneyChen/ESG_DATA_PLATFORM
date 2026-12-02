@@ -85,7 +85,7 @@ Plat及数据库公开/v2接口只读有效发布。PDF先确认属于当前发�
 
 科研导出合同为 `capture-research-1.3`，附定义和类型清单。`facts` 保留印刷值、原单位、原句、来源和当时的解析字段。`quantitative` 和 `qualitative` 按 `observation_id` 与 `facts` 关联。前者以独立列提供值角色、比较符、规范单位、换算倍率及精确量值或上下界，后者提供定性主题、对象和动作。`properties`、`evidence`、`coordinates`、`relations`、`sources` 保留原有行列，口径差异按 `properties` 路径展开。开放属性逐叶保存，所有期间和未知期间可用。
 
-`coverage` 的内部投影导出在无期间筛选时，对每个冻结条款给出一行 `record_kind=clause_summary`。以投影、条款 ID 和摘要去重计数，可重算报告—条款分母。同一 PDF 有多个重提投影时先选择研究使用的版本。统计要求口径数时对每行的 `required_scopes` 去重，命中数取其与 `covered_scopes` 的交集。`reasons` 保留全部执行原因。三个数组在 CSV 中用 JSON 表示，Parquet 使用字符串列表。历史包缺少某项时该列留空，已记录的空集合导出为 `[]`。
+`coverage` 的内部投影导出在无期间筛选时，对每个冻结条款给出一行 `record_kind=clause_summary`。以投影、条款 ID 和摘要去重计数，可重算报告—条款分母。同一 PDF 有多个重提投影时先选择研究使用的版本。统计要求口径数时对每行的 `required_scopes` 去重，命中数取其与 `covered_scopes` 的交集。`reasons` 保留全部执行原因。三个数组在 CSV 中用 JSON 表示，Parquet 使用字符串列表。历史包缺少某项时该列留空，已记录的空集合导出为 `[]`。50 份正式交付的原封包经隔离接收和投影后，CSV、Parquet 的全部条款摘要均与包内合同逐项一致。实际分母为 800 个要求口径，118 个命中。另有 9 个明示状态均有行名和声明原句。旧包的 9 个期间均为空，下载保留该空值。
 
 `execution_state` 描述整次封存；`reading_completion` 描述条款计划读取是否完成，取 `complete`、`incomplete` 或 `unknown`。页预算用尽时，已入计划的页数仍可等于已读页数。`coverage_state=covered` 与 `reading_completion=incomplete` 可同时成立。`not_found` 表示已读范围内未找到。`record_kind=disclosure` 的每行才表示原文明示的状态，同时保留声明页及已绑定的原表行页、行、列。期间筛选仅保留符合期间的声明。公开数据集沿用选定的单源成员、条款和期间边界下载缺失声明。
 

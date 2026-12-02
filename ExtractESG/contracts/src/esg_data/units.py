@@ -78,6 +78,33 @@ def is_unit_expression(raw: str | None) -> bool:
     return False
 
 
+def printed_unit_denominator(unit: str | None) -> str | None:
+    """Copy a printed divisor, retaining its scale, product or other qualifier."""
+    from .quantities import standard_unit
+
+    if not unit:
+        return None
+    printed = unit.strip()
+    wrapper = re.fullmatch(r"\(([^()]*)\)|（([^（）]*)）", printed)
+    if wrapper:
+        printed = (wrapper[1] or wrapper[2] or "").strip()
+    parts = re.split(r"\s*([/／]|\bper\b|每)\s*", printed, maxsplit=1, flags=re.I)
+    if len(parts) != 3:
+        return None
+    numerator, separator, divisor = parts
+    if not any(char.isalpha() for char in divisor) or not (standard_unit(numerator) or is_unit_expression(numerator)):
+        return None
+    # A parenthesized compound is a single printed basis. A note following
+    # an absolute unit, or a list of alternative scales, does not identify one.
+    grouped = re.fullmatch(r"\([^()]+\)|（[^（）]+）", divisor)
+    if not grouped and re.search(r"[()（）/／]|\bper\b|每", divisor, re.I):
+        return None
+    if (separator in {"/", "／"} and numerator.casefold() != divisor.casefold()
+            and (left := standard_unit(numerator)) and left == standard_unit(divisor)):
+        return None
+    return divisor
+
+
 
 _EXACT_UNIT_IDS = {
     "吨": "tonne",

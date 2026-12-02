@@ -34,7 +34,7 @@ class PagePlanDecision(FrozenModel):
     decision: Literal["selected", "page_limit", "outside_shortlist"]
     routes: list[Literal["lexical", "fallback", "adjacent", "weak_text", "hint", "shared_table"]]
     score: float
-    basis: Literal["printed_annual_row", "phrase", "word_group", "vocabulary", "vocabulary_value_row", "none"]
+    basis: Literal["printed_annual_row", "printed_label", "phrase", "word_group", "vocabulary", "vocabulary_value_row", "none"]
     terms: list[str]
     annual_row: bool
     exact_label: bool

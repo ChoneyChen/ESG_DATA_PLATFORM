@@ -1,9 +1,58 @@
 import json
 import pytest
-from esg_contracts.evidence import SearchIntent
+from esg_contracts.evidence import PDFPageText, SearchIntent
 from esg_contracts.facts import RunRequest, PipelineBudget
 from esg_extraction.pipeline.adapters.artifacts import FileArtifactPort
 from test_backbone import documents, repository, quantitative, Model, run_backbone
+from esg_extraction.pipeline.page_planning import page_plan
+
+
+def rank(repository, clause_key, texts):
+    pages = [PDFPageText(page_index=i, text=text) for i, text in enumerate(texts)]
+    plan = {}
+    jobs, _ = page_plan(pages, {clause_key: repository.get(clause_key)}, 1, record=plan.__setitem__)
+    return jobs[0][0], plan[clause_key]["pages"]
+
+
+def test_printed_energy_label_with_unit_precedes_scattered_terms_and_intensity(repository):
+    page, rows = rank(repository, "E1-5_01", [
+        "Energy use and total energy consumption are discussed in this section.",
+        "Total energy consumption intensity (GJ) 47 32",
+        "Total energy consumption (GJ) 2,002,393 2,701,707",
+    ])
+    assert page == 2 and rows[2]["basis"] == "printed_label"
+    assert rows[2]["terms"] == ["Total energy consumption"]
+    assert rows[1]["basis"] != "printed_label"
+
+
+def test_quantitative_phrase_precedes_document_wide_words(repository):
+    page, rows = rank(repository, "E1-6_07", [
+        "Our emissions approach. The scope will be discussed. Direct action on greenhouse gas. One business.",
+        "In 2024, our total scope 1 emissions were reduced.",
+    ])
+    assert page == 1 and rows[0]["basis"] == "word_group"
+    assert rows[1]["basis"] == "phrase"
+
+
+def test_printed_quantity_after_vocab_needs_compatible_unit(repository):
+    page, rows = rank(repository, "E3-4_01", [
+        "Water consumption accounted for 47% of all operations.",
+        "303-5 Water consumption 5,544 thousand cubic meters (m³)",
+    ])
+    assert page == 1 and rows[1]["basis"] == "vocabulary_value_row"
+    assert "5,544 thousand cubic meters" in rows[1]["terms"]
+    assert rows[0]["basis"] != "vocabulary_value_row"
+
+
+def test_wrapped_metric_and_compatible_unit_identify_the_printed_table_label(repository):
+    page, rows = rank(repository, "E3-4_11", [
+        "Total Water\r\nWithdrawals (%)\r\nManufacturing\r\n12 14",
+        "Total Water Withdrawals (%) 12 14",
+        "Total Water\r\nWithdrawals (million\r\nliters)\r\nManufacturing\r\n4,673 5,429",
+    ])
+    assert page == 2 and rows[2]["terms"] == ["Total Water Withdrawals"]
+    assert rows[2]["basis"] == "printed_label"
+    assert all(row["basis"] != "printed_label" for row in rows[:2])
 
 
 def add_sources(documents):

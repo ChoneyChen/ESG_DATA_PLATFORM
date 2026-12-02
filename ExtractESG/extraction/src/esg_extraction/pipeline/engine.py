@@ -6,6 +6,7 @@ import time
 from collections import defaultdict
 from hashlib import sha256
 
+from esg_clauses.attribute_templates import attribute_start
 from esg_clauses.reading import (
     printed_scope_axes, matches_reported_statement, reported_combined_ghg_scope, reported_ghg_axes, reported_label_conflict,
     reported_scope3_category,
@@ -23,7 +24,7 @@ from esg_data.hashing import digest
 from esg_data.literals import has_reported_approximation, parse_number, parse_printed_measure
 from esg_data.periods import YEAR, parse_period, period_payload
 from esg_data.quantities import standard_unit
-from esg_data.units import unit_dimension
+from esg_data.units import printed_unit_denominator, unit_dimension
 from esg_extraction.models.errors import ModelCancelled, ModelRunFailure
 from esg_extraction.models.structured_template import output_properties
 
@@ -36,9 +37,10 @@ from .ports import DocumentUnavailable, ProviderInterruption
 from .statistics import RunStatistics
 
 
-ENGINE_VERSION = "page-reader-3.13.1"
+ENGINE_VERSION = "page-reader-3.13.2"
+PRINTED_DENOMINATOR = attribute_start("denominator", "分母", "identity")
 PAGE_INSTRUCTIONS = """Fill each requested clause independently from the current PDF page. Read the first image when present. Use its text to check spelling and digits. Copy the applicable printed label, period and attributes. Observe which rows and years a footnote covers. Copy the named entity, boundary, method and qualifiers when stated. Omit unknown fields."""
-MEASUREMENT_INSTRUCTIONS = """Read totals and relevant breakdowns across all printed columns, in print order. table_year_headers lists possible native headings; use the heading actually attached to each row, including earlier and first columns. For annual_rows, copy the supplied row_ref with that row. Distinguish repeated labels under separate sites, entities or tables even when the values coincide. Check the printed row context and legend for entity, boundary, method, denominator and actual/target/forecast. Copy only the applicable qualifiers. For a row or series, use the printed row label and put unit, attributes and relation on the item once. measurements lists each printed period's value or explicit missing disclosure. Use overrides only where they apply. Use the preceding_page header only for a visible continuation. Copy the complete printed quantity including about, ~, ≥, range endpoints, multiplier, chemistry and denominator. Keep printed zeros. Skip unexplained blanks, dashes, slash and N/A. A counted Not Disclosed group still has a value. Return explicit numeric roles with code and printed raw_text. In historical performance tables cite the printed heading or row label for actual, distinguish targets, forecasts and restatements by column, and use the printed row label for the clause relation. A year alone establishes neither actual nor baseline. A target or limit is different when actual results are requested."""
+MEASUREMENT_INSTRUCTIONS = """Read totals and relevant breakdowns across all printed columns, in print order. table_year_headers lists possible native headings; use the heading actually attached to each row, including earlier and first columns. For annual_rows, copy the supplied row_ref with that row. Distinguish repeated labels under separate sites, entities or tables even when the values coincide. Check the printed row context and legend for entity, boundary, method, denominator and actual/target/forecast. Copy only the applicable qualifiers. For a row or series, use the printed row label and put unit, attributes and relation on the item once. measurements lists each printed period's value or explicit missing disclosure. Use overrides only where they apply. Apply preceding_page column headings only to a clearly continued table. Copy every quantity from the current page. Copy the complete printed quantity including about, ~, ≥, range endpoints, multiplier, chemistry and denominator. Keep printed zeros. Skip unexplained blanks, dashes, slash and N/A. A counted Not Disclosed group still has a value. Return explicit numeric roles with code and printed raw_text. In historical performance tables cite the printed heading or row label for actual, distinguish targets, forecasts and restatements by column, and use the printed row label for the clause relation. A year alone establishes neither actual nor baseline. A target or limit is different when actual results are requested."""
 ASSERTION_INSTRUCTIONS = """Use the relevant complete sentence or bullet as value. If stated, copy short phrases for structure.topic (subject matter), structure.subject (actor or object) and structure.action (what happens). Leave the remaining fields out."""
 RELATION_INSTRUCTIONS = """Return compact JSON with items; omit unrelated items and duplicates. Use match, different for a distinct stated meaning or basis, or uncertain, and give a short printed basis in relation_reason for different or uncertain. Scope_ids apply only to matching scopes. For explicit absence write disclosure.state and verbatim disclosure.statement_raw, with the printed row label and affected period. A numbered note in disclosure_text or referenced_disclosure_notes applies only to the row that visibly cites its number and that row's missing period. A slash or other marker with a printed explanation applies to the marked cell. A notes-only page does not disclose an absence across unrelated metrics. If you find no disclosure, omit the item."""
 MISSING_PERIOD_INSTRUCTIONS = """Read only the listed missing_period_rows on this original page. Find the printed row and copy each requested column, including its period, unit and actual qualifiers. Check the native printed_cells hints against the original page. For disclosure_notes copy the applicable numbered statement in disclosure for the marked period. Where slash_legend is specified, read the requested years directly from the image: copy printed numbers (including zero), report '/' only in a cell marked by that legend, and omit blanks. Return the supplied row_ref when present, its printed label, and only the requested periods. Include the printed entity, boundary, method, denominator or value role supported by that row, header or legend."""
@@ -79,6 +81,10 @@ DENSE_READ_MIN_NUMERIC_LINES = 96
 # Wide JA tables returned 6,013 tokens over 114 printed numeric lines in two reads.
 DENSE_TOKENS_PER_NUMERIC_LINE = 55
 YEAR_COLUMNS = ANNUAL_HEADER
+COLUMN_HEADING = re.compile(
+    r"\b(?:indicators?|metrics?|units?|boundary|years?|periods?|items?)\b|"
+    r"指标|指標|单位|單位|项目|項目|年度|年份|期间|期間", re.I,
+)
 YEAR_LIST = r"(?:19|20|21)\d{2}"
 YEAR_QUALIFIER = re.compile(rf"\s+in\s+({YEAR_LIST}(?:(?:\s*,\s*|\s+and\s+){YEAR_LIST})*)[.。]?$", re.I)
 PROVIDER_INTERRUPTION = {"provider_authentication", "provider_balance", "provider_rate_limit"}
@@ -139,12 +145,32 @@ def _schema(cards, kinds):
 
 
 def _preceding_header(page_text, page_index):
-    """Find an adjacent header to show with a possible continuation."""
+    """Expose supported column headings to a possible continuation on the current page."""
     current = page_text[page_index]
     previous = page_text.get(page_index - 1, "")
     if not previous or YEAR_COLUMNS.search(current) or not disclosure_table(current):
         return None
-    return next((line.strip() for line in previous.splitlines()[:24] if YEAR_COLUMNS.search(line)), None)
+    headings = annual_headers(previous)
+    if len(headings) != 1:
+        return None
+    labels = set()
+    lines = [line.strip() for line in previous.splitlines() if line.strip()]
+    for index, line in enumerate(lines):
+        columns = YEAR_COLUMNS.search(line)
+        if not columns or columns[0].split() != headings[0]:
+            continue
+        # A native PDF may put its row of year cells just below "Indicator / Unit".
+        if columns[0] == line and index and not re.search(r"\d", lines[index - 1]):
+            line = lines[index - 1] + " " + line
+        if COLUMN_HEADING.search(line):
+            # Preserve unit, boundary and role headings only on a value-free line.
+            labels.add(None if re.search(r"\d", YEAR_COLUMNS.sub("", line)) else line)
+    if not labels:
+        return None
+    context = {"column_years": headings[0]}
+    if len(labels) == 1 and None not in labels:
+        context["column_header"] = labels.pop()
+    return context
 
 
 def _reading_groups(jobs, page_text, max_output_tokens):
@@ -167,8 +193,11 @@ def _reading_fields(clause):
     names.update(clause.purposes.target_scope.discriminating_axes)
     names.update(("entity_aggregation_role", "reporting_entity", "reporting_boundary", "measurement_method",
                   "denominator", "value_role"))
-    return {name: definition for name, definition in clause.attributes.items()
-            if name in names and name != "reporting_period"}
+    fields = {name: definition for name, definition in clause.attributes.items()
+              if name in names and name != "reporting_period"}
+    if clause.data_kind == "quantitative":
+        fields.setdefault("denominator", PRINTED_DENOMINATOR)
+    return fields
 
 
 def _reading_card(clause):
@@ -467,6 +496,27 @@ def _only_data_credit(method, page_text):
     return remaining != page_text and wording not in quote_key(remaining)
 
 
+def _printed_share_population(label, raw, page_text):
+    """Bind a standalone 'of …' caption to the exact printed label and percentage above it."""
+    if not label or not page_text:
+        return None
+    # Keep physical line breaks. A label can wrap but cannot cross another cell.
+    page = "\n".join(" ".join(line.split()) for line in page_text.splitlines())
+    printed_label = r"[ \n]".join(re.escape(word) for word in label.split())
+    amount = re.escape(raw.rstrip("%％").strip())
+    cell = rf"^{printed_label}\n{amount} *[%％]$(?:\n([^\n]*))?"
+    populations = set()
+    for match in re.finditer(cell, page, re.M | re.I):
+        note = match[1] or ""
+        caption = re.fullmatch(r"of +([^\W\d_]+(?:[ ’'&-]+[^\W\d_]+)*)", note, re.I)
+        following = page[match.end() + 1:match.end() + 2]
+        if (not caption or following.islower()
+                or re.search(r"\b(?:is|are|was|were|has|have|had|grew|rose|fell|increased|decreased)\b", note, re.I)):
+            return None
+        populations.add(caption[1])
+    return populations.pop() if len(populations) == 1 else None
+
+
 def _bound_attributes(item, clause, row, page_text):
     attributes = item.get("attributes")
     attributes = dict(attributes) if isinstance(attributes, dict) else {}
@@ -540,6 +590,13 @@ def _fact(document, clause, page_index, item, visual, page_text="", source_row=N
     if period:
         axes["reporting_period"] = field(period, period_payload(parsed_period) if parsed_period else period)
     attributes = _bound_attributes(item, clause, source_row if row_ref else None, page_text)
+    if quantitative:
+        numeric, printed_unit = parse_printed_measure(raw, unit)
+        if not _text(attributes, "denominator"):
+            basis = (_printed_share_population(label, raw, page_text) if printed_unit in {"%", "％"}
+                     else printed_unit_denominator(printed_unit))
+            if basis:
+                attributes["denominator"] = basis
     if attributes:
         for name, attribute in _reading_fields(clause).items():
             text = _text(attributes, name)
@@ -587,7 +644,6 @@ def _fact(document, clause, page_index, item, visual, page_text="", source_row=N
             recognized["value_role"] = code
     identity = ReportedContext(**axes, dimensions=dimensions)
     if quantitative:
-        numeric, printed_unit = parse_printed_measure(raw, unit)
         parsed = {"parse_status": "parsed", "comparator": numeric["comparator"]} if numeric else {}
         if numeric:
             if numeric["comparator"] == "exact" and has_reported_approximation(label, raw, page_text):
@@ -847,13 +903,7 @@ class ExtractionBackbone:
                 header = _preceding_header(page_text, index) if "quantitative" in kinds else None
                 year_headers = annual_headers(page_text[index]) if "quantitative" in kinds else []
                 if header:
-                    context["preceding_page"] = {"page_index": index - 1, "column_header": header}
-                    # The preceding header is visual context until a continuation is physically linked.
-                    if visual:
-                        try:
-                            image += (self.documents.image(asset, index - 1, thumbnail=True),)
-                        except DocumentUnavailable:
-                            pass  # The active page and the saved header are already available.
+                    context["preceding_page"] = {"page_index": index - 1, **header}
                 if year_headers:
                     context["table_year_headers"] = year_headers
                 quantitative_keys = {key for key, card in page_cards.items() if card["data_kind"] == "quantitative"}

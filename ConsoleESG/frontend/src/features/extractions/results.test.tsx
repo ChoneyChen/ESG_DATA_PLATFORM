@@ -127,8 +127,10 @@ it('opens the corresponding original page while preserving printed fields and ca
 
 it('opens the frozen page plan on demand and links an excluded page back to its PDF', async () => {
   const fixture = {clause_key: 'WATER', contract_digest: 'test', page_limit: 1, pages: [
-    {page_index: 10, rank: 1, decision: 'selected', basis: 'printed_annual_row', terms: ['Water'], routes: ['lexical']},
-    {page_index: 16, rank: 2, decision: 'page_limit', basis: 'vocabulary_value_row', terms: ['consumption'], routes: ['lexical']},
+    {page_index: 10, rank: 1, lexical_rank: 1, decision: 'selected', basis: 'printed_label', terms: ['Water consumption'],
+      routes: ['lexical'], score: 3, annual_row: false, exact_label: true, numeric_table: true, matched_clause_count: 2},
+    {page_index: 16, rank: 2, lexical_rank: 2, decision: 'page_limit', basis: 'vocabulary_value_row', terms: ['consumption'],
+      routes: ['lexical'], score: 1.25, annual_row: false, exact_label: false, numeric_table: false, matched_clause_count: 0},
   ]};
   const fetchPage = vi.fn(async (_url: RequestInfo | URL) => new Response(JSON.stringify(fixture)));
   vi.stubGlobal('fetch', fetchPage);
@@ -136,6 +138,8 @@ it('opens the frozen page plan on demand and links an excluded page back to its 
   expect(fetchPage).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('查看原页入选与排除依据'));
   await screen.findByText('consumption');
+  expect(screen.getByText(/数值行的完整印刷名称/)).toBeDefined();
+  expect(screen.getByText(/文字得分 3/).textContent).toContain('本页命中 2 个条款');
   expect(String(fetchPage.mock.calls[0]?.[0])).toContain('/extraction/api/runs/plan-check/page-plan/WATER');
   fireEvent.change(screen.getByRole('combobox', {name: '找页结果'}), {target: {value: 'page_limit'}});
   expect(screen.queryByRole('link', {name: '11'})).toBeNull();

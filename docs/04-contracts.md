@@ -65,7 +65,7 @@ SourceFact 包含原值、事实和来源标识、可选实际身份及页位置
 | Console→编排18080 | ExtractionBatchRequest→ExtractionBatch，原子提交有序报告，读取窗口与候补 | /api/report-extraction-batches及批次详情 |
 | 编排→条款/提取18180 | RunRequest冻结目标；CreateRun携带request、target_snapshot和submission_key | /api/targets/freeze、/api/runs |
 | 提取→文档18080 | PDF 引用、原生文字和原页图像；可选既有 IR 引用 | /api/report-assets/{asset_id}/reading-source、reading-pages、reading-pages/{page_index}/image；/api/evidence/{ir_run_id} |
-| Console→提取 | 冻结页计划，含条款、页数预算、每页入选或排除的依据和顺位 | /api/runs/{run_id}/page-plan/{clause_key} |
+| Console→提取 | 冻结页计划，含条款、页数预算、每页入选或排除的依据和顺位，含数值行完整印刷名称 printed_label | /api/runs/{run_id}/page-plan/{clause_key} |
 | 提取→文档 | 选用已有 IR 时按快照取得指定原页的表格框架及物理行列 | /api/evidence/{ir_run_id}/pages/{page_index}/tables |
 | 科研→数据库 | 按两个已入库观测、研究设计及必要维度取得只读比较结论 | /v1/research/comparisons |
 | 提取→模型 | instructions/context/schema/images/max_tokens/cancel_check → 页提示或转录及调用回执 | ModelPort，由任务选择本地 Qwen、DeepSeek 或阿里云百炼 |

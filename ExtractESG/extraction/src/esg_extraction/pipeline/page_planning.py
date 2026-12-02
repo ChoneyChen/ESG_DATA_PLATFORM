@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from esg_clauses.search import compile_search_plan
 from esg_data.normalize import fold
 from esg_data.text_search import LexicalQuery, word_set
+from esg_data.units import UNIT_PATTERN, is_unit_expression, unit_dimension
 
 from .page_reading import ANNUAL_HEADER, AnnualPage
 
@@ -15,6 +16,44 @@ PAGE_SHORTLIST = 8
 MEASUREMENT_LINE = re.compile(r"^[ \t]*[-−<>≈]?\d[\d,. ]*(?:%|[ \t]*[A-Za-z]{1,4})?[ \t\r]*$", re.M)
 TABLE_NUMBER = re.compile(r"(?<![\w.,])[-−<>≈]?\d[\d,]*(?:\.\d+)?%?(?![\w.,])")
 ROW_END = re.compile(r"(?<![\w.,-])\d[\d,.]*(?:\s*[%％])?\s*$")
+VALUE_COLUMN = re.compile(r"(?<=\s)[−-]?\d[\d,.]*(?:[%％])?(?=\s|$)")
+LABEL_UNIT = re.compile(r"[（(]([^()（）]+)[)）]\s*$")
+WRAPPED_LABEL = re.compile(r"(?m)^(?=([^\r\n()（）]+)\r?\n([^\r\n()（）]+?)[ \t]*[(（]([^()（）]{1,64})[)）])")
+QUANTITY_WITH_UNIT = re.compile(rf"(?<![\w.,])[-−]?\d[\d,]*(?:\.\d+)?\s*(?P<unit>{UNIT_PATTERN})(?![a-z])", re.I)
+
+
+def printed_row_labels(text, exact_labels, phrase_labels):
+    """Recover a whole metric label attached to a value column or wrapped with its unit."""
+    found = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line[0].isdecimal():
+            continue
+        for number in VALUE_COLUMN.finditer(line):
+            if re.fullmatch(r"(?:19|20)\d{2}", number[0]):
+                continue
+            label = line[:number.start()].rstrip()
+            key = fold("".join(label.split()))
+            dimension = "ratio" if number[0].endswith(("%", "％")) else None
+            if key not in exact_labels and (unit := LABEL_UNIT.search(label)):
+                short = label[:unit.start()].rstrip()
+                short_key = fold("".join(short.split()))
+                if short_key in exact_labels and is_unit_expression(unit[1]):
+                    label, key = short, short_key
+                    dimension = dimension or unit_dimension(unit[1])
+            if key in exact_labels:
+                found[key, dimension] = label
+                break
+    # A wrapped label can end at its printed unit even when PDF text puts
+    # the values in a separate column. Keep each match within that label.
+    for match in WRAPPED_LABEL.finditer(text):
+        label = f"{match[1].strip()} {match[2].strip()}"
+        key = fold("".join(label.split()))
+        if key in phrase_labels:
+            unit = " ".join(match[3].split())
+            if is_unit_expression(unit) and (dimension := unit_dimension(unit)):
+                found[key, dimension] = label
+    return found
 
 
 def disclosure_table(text):
@@ -45,6 +84,10 @@ class PageQuery:
             self.vocabulary.append([re.compile(term[3:] if term.startswith("re:") else re.escape(fold(term)), re.I)
                                     for term in terms])
         self.has_quantities = clause.data_kind == "quantitative"
+        self.exact_rows = {"".join(fold(term).split()) for term in intent["exact_terms"]
+                           if self.has_quantities and not term.startswith("re:")}
+        self.phrase_rows = {"".join(term.split()) for _, term, _ in self.terms} if self.has_quantities else set()
+        self.unit_dimension = clause.value.unit_dimension
         self.permits_percent = clause.value.unit_dimension in {"ratio", "percent"}
 
     def alias_matches(self, text):
@@ -74,10 +117,14 @@ class PageQuery:
         result.terms.extend(aliases)
         if self.has_quantities:
             for line in normalized.splitlines():
-                amount = ROW_END.search(line)
-                if not amount or (line.rstrip().endswith(("%", "％")) and not self.permits_percent):
+                if not self.alias_matches(line):
                     continue
-                if re.fullmatch(r"(?:19|20)\d{2}", amount[0].strip()):
+                amount = ROW_END.search(line)
+                if not amount or re.fullmatch(r"(?:19|20)\d{2}", amount[0].strip()):
+                    amount = next((m for m in QUANTITY_WITH_UNIT.finditer(line)
+                                   if self.unit_dimension and unit_dimension(m["unit"]) == self.unit_dimension and
+                                   self.alias_matches(line[:m.start()])), None)
+                if not amount or (amount[0].rstrip().endswith(("%", "％")) and not self.permits_percent):
                     continue
                 hits = self.alias_matches(line[:amount.start()])
                 if hits:
@@ -95,12 +142,24 @@ def page_plan(pages, clauses, page_limit, hint_pages=(), *, record=None):
     unreadable = {i for i, text in by_index.items() if len(text.strip()) < 80}
     table_pages = {i for i, text in by_index.items() if len(MEASUREMENT_LINE.findall(text)) >= 6}
     queries = {key: PageQuery(clause) for key, clause in clauses.items()}
+    exact_rows = set().union(*(query.exact_rows for query in queries.values()))
+    phrase_rows = set().union(*(query.phrase_rows for query in queries.values()))
     matches = {key: {} for key in clauses}
     literal_targets = {key: clause for key, clause in clauses.items() if clause.reading.vocabulary.get("annual_read_labels")}
     for i, text in by_index.items():
         folded, words = fold(text), word_set(text)
+        printed = printed_row_labels(text, exact_rows, phrase_rows) if phrase_rows else {}
         for key, query in queries.items():
-            matches[key][i] = query.match(folded, words)
+            hit = query.match(folded, words)
+            labels = [label for (name, dim), label in printed.items()
+                      if (name in query.exact_rows and dim is None)
+                      or (dim == query.unit_dimension and dim is not None and name in query.phrase_rows)]
+            if labels:
+                hit.exact = hit.direct_match = True
+                hit.basis = "printed_label"
+                hit.terms = list(dict.fromkeys(labels))
+                hit.score += 3
+            matches[key][i] = hit
         if literal_targets and ANNUAL_HEADER.search(text):
             for row in AnnualPage(text).declared(literal_targets):
                 hit = matches[row["clause_key"]][i]
@@ -118,7 +177,10 @@ def page_plan(pages, clauses, page_limit, hint_pages=(), *, record=None):
     for key, scored in matches.items():
         def priority(i):
             hit = scored[i]
-            return (not hit.annual, not hit.exact, -hit.score, i not in hints, i not in table_pages, -breadth[i], i)
+            # Quantitative row phrases outweigh even several scattered word groups.
+            weak = queries[key].has_quantities and hit.basis not in {"printed_label", "phrase", "vocabulary_value_row"}
+            return (not hit.annual, hit.basis != "printed_label", not hit.exact, weak, -hit.score,
+                    i not in hints, i not in table_pages, -breadth[i], i)
 
         ranked = sorted((i for i in by_index if scored[i].score), key=priority)
         focus = set(ranked[:PAGE_SHORTLIST]) | {i for i in ranked if scored[i].score >= 3 and i in table_pages}

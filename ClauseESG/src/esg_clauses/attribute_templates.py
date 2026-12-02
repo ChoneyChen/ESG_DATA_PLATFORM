@@ -1,4 +1,4 @@
-"""Authoring starting points, copied into a clause; readers consume the saved clause only."""
+"""Defaults for clause authoring and the optional printed denominator of a quantitative observation."""
 from .attributes import AttributeDefinition
 
 COMMON_ATTRIBUTES = {

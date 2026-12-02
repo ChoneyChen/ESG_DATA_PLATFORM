@@ -122,8 +122,8 @@ def test_continuation_and_column_overrides_in_one_page_read(documents, repositor
             context = kwargs["context"]
             if context["page_index"] == 0:
                 return {"items": []}, {}
-            assert context["preceding_page"] == {"page_index": 0, "column_header": head}
-            assert kwargs["images"] == (b"1:False", b"0:True")
+            assert context["preceding_page"] == {"page_index": 0, "column_years": ["2021", "2022"], "column_header": head}
+            assert kwargs["images"] == (b"1:False",)
             return {"items": [{
                 "clause_key": clause.clause_key, "unit": "%", "relation": "match",
                 "attributes": {"reporting_entity": "Company"},
@@ -142,6 +142,20 @@ def test_continuation_and_column_overrides_in_one_page_read(documents, repositor
     assert relations[facts["18"]["source_fact_id"]] == "match"
     assert relations[facts["20"]["source_fact_id"]] == "different"
     assert all(fact["evidence"][0]["page_index"] == 1 for fact in facts.values())
+
+@pytest.mark.parametrize(("previous", "expected"), [
+    ("指标 单位\n2023 2024", {"column_years": ["2023", "2024"], "column_header": "指标 单位 2023 2024"}),
+    ("Indicator Unit 2023 2024   4,403,693   1,179,446", {"column_years": ["2023", "2024"]}),
+    ("Actual Unit 2023 2024\nTarget Unit 2023 2024", {"column_years": ["2023", "2024"]}),
+    ("2023 2024", None),
+    ("Indicator Unit 2023 2024\nAnother table\nMetric Year 2022 2023", None),
+])
+def test_previous_page_only_supplies_unambiguous_printed_column_years(previous, expected):
+    from esg_extraction.pipeline.engine import _preceding_header
+
+    current = "Water usage 200 300\n" * 8
+    assert _preceding_header({0: previous, 1: current}, 1) == expected
+
 
 def test_raw_contracts_are_open_for_metadata_but_keep_kinds_separate():
     assert QuantitativePayload(value_raw='约十三万吨',extensions={'new_axis':{'source':'note'}}).parse_status=='unparsed'
@@ -926,3 +940,53 @@ def test_repair_requests_only_the_omitted_footnoted_cell():
     assert readings[0]["measurements"][0]["period"] == "2023"
     assert missing_annual_periods([{**item, "measurements":[*item["measurements"], supplement]}],
                                   AnnualPage(text), {key}, [], notes) == []
+@pytest.mark.parametrize(("unit", "expected"), [
+    ("MWh/MW of wafers", "MW of wafers"), ("10,000 m³/GW", "GW"), ("MWh/MWh", "MWh"),
+    ("MWh/RMB 10,000 of revenue", "RMB 10,000 of revenue"), ("kWh per watt produced", "watt produced"),
+    ("kg/(employee·hour)", "(employee·hour)"), ("（吨／万元）", "万元"),
+    ("m³ (m³ per employee)", None), ("kg/m²/day", None), ("t／吨", None), ("MWh / -", None),
+    ("Tons", None), ("MWh", None), ("MW", None), ("%", None),
+])
+def test_raw_quantitative_identity_can_retain_the_printed_divisor(documents, repository, unit, expected):
+    from esg_extraction.pipeline.engine import _fact
+
+    fact, _ = _fact(documents.document("ir-example"), repository.get("E1-5_01"), 8,
+                    dict(label="Production", value="78.70", unit=unit, period="2025", relation="different"), True)
+    assert fact.identity.denominator.raw_text == expected
+    assert fact.value.unit_raw == unit
+
+
+def test_quantitative_card_accepts_named_population_and_prefers_it_to_unit_only_basis(documents, repository):
+    from esg_extraction.pipeline.engine import _fact, _reading_card, _schema
+
+    clause = repository.get("E1-5_01")
+    card = _reading_card(clause)
+    assert "denominator" not in clause.attributes and "denominator" in card["attributes"]
+    schema = _schema({clause.clause_key:card}, {"quantitative"})
+    item = schema["properties"]["items"]["items"]["properties"]
+    assert "denominator" in item["attributes"]["properties"]
+    assert "denominator" in item["measurements"]["items"]["properties"]["attributes"]["properties"]
+    for unit, basis in [("%", "total electricity consumption"), ("MWh/GW", "GW of finished modules")]:
+        fact, _ = _fact(documents.document("ir-example"), clause, 8,
+                        dict(value="56", unit=unit, attributes={"denominator":basis}), True)
+        assert fact.identity.denominator.raw_text == basis
+
+
+def test_percent_population_stays_with_its_own_printed_label_and_value(documents, repository):
+    from esg_extraction.pipeline.engine import _fact
+
+    label = "Renewable energy electricity consumption accounted for"
+    cell = "Renewable energy electricity\r\nconsumption accounted for\r\n56 %\r\n"
+    other = "Trained staff\n56 %\nof total staff"
+    item = dict(label=label, period="2025", value="56", unit="%")
+    def basis(page):
+        fact, _ = _fact(documents.document("ir-example"), repository.get("E1-5_09"), 8, item, True, page)
+        return fact.identity.denominator.raw_text
+
+    valid = cell + "of total electricity consumption"
+    assert basis(valid + "\n" + other) == "total electricity consumption"
+    assert basis(valid + "\n" + cell + "of parent company consumption") is None
+    assert basis(cell + other) is None
+    assert basis(valid.replace("56", "65") + "\n" + other) is None
+    assert basis(valid + "\nat domestic plants") is None
+    assert basis(cell + "of total electricity consumption was generated locally") is None
