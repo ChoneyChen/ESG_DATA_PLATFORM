@@ -216,3 +216,119 @@ def test_withdrawal_aggregation_uses_the_stated_role(documents, repository, labe
     }, True)
     assert fact.identity.aggregation_role.value == role and link.match == relation
     assert bool(link.scope_ids) == (relation == "match")
+
+
+def test_business_unit_annual_table_keeps_ambiguous_cells_and_other_tables_separate(repository):
+    from esg_extraction.pipeline.page_reading import AnnualPage
+
+    title = "Water Withdrawal by Each BU"
+    page = AnnualPage(f"{title} (unit: 10,000 tons)\nBUs 2022 2023\nCell 4 8\nModule 4 9\n"
+                      "Electricity by Each BU (unit: MWh)\nBUs 2022 2023\nCell 4 6")
+    clause = repository.get("E3-4_11")
+    rows = page.declared({clause.clause_key:clause})
+    assert [(r["label"],r["row_ref"]) for r in rows] == [("Cell","line-3"),("Module","line-4")]
+    item = {"clause_key":clause.clause_key, "label":title, "period":"2022", "value":"4", "unit":"10,000 tons"}
+    assert page.match(item,rows) is None
+    assert page.match({**item, "row_ref":"line-3"},rows)["label"] == "Cell"
+    assert page.match({**item, "label":None, "row_ref":"line-3"},rows)["label"] == "Cell"
+    assert page.match({**item, "label":None, "row_ref":"line-7"},rows) is None
+    assert page.match({**item, "row_ref":"line-7"},rows) is None
+    assert page.match({**item, "row_ref":"line-3", "value":"9"},rows) is None
+    assert page.match({**item, "attributes":{"business_segment":"Module"}},rows)["row_ref"] == "line-4"
+    assert page.match({**item, "label":"Electricity by Each BU", "unit":"MWh"},rows)["row_ref"] == "line-7"
+    assert page.match({**item, "label":"Cell"},rows)["row_ref"] == "line-3"
+    group = {"clause_key":clause.clause_key, "label":title, "measurements":[
+        {"period":"2022","value":"4"}, {"period":"2023","value":"9"}]}
+    assert page.match(group,rows)["label"] == "Module"
+
+
+def test_duplicate_business_unit_table_names_require_physical_reference():
+    from esg_extraction.pipeline.page_reading import AnnualPage
+
+    title = "Water Withdrawal by Each BU"
+    page = AnnualPage(f"{title}\nBUs 2020 2021\nCell 4 8\n{title}\nBUs 2020 2021\nCell 4 9")
+    item = {"label":title,"period":"2021","value":"9"}
+    assert page.match(item,business_units=True) is None
+    assert page.match({**item,"row_ref":"line-6"},business_units=True)["label"] == "Cell"
+
+
+def test_business_unit_repair_selects_unread_numeric_cells_without_filling_slashes(repository):
+    from esg_extraction.pipeline.page_reading import AnnualPage, missing_annual_periods
+
+    title = "Water Withdrawal by Each BU"
+    page = AnnualPage(f"{title}\nBUs 2022 2023\nCell 4 8\nOthers / 4")
+    clause = repository.get("E3-4_11")
+    rows = page.declared({clause.clause_key:clause})
+    given = [{"clause_key":clause.clause_key,"label":title,"period":"2022","value":"4"}]
+    missing = missing_annual_periods(given,page,{clause.clause_key},rows)
+    assert {r["label"]:r["periods"] for r in missing} == {"Cell":["2023"],"Others":["2023"]}
+    given += [{"clause_key":clause.clause_key,"label":title,"period":"2023","value":v} for v in ("8","4")]
+    assert missing_annual_periods(given,page,{clause.clause_key},rows) == []
+
+
+def test_business_unit_source_and_total_keep_actual_label_and_evidence(documents,repository):
+    from esg_extraction.pipeline.engine import _fact
+    from esg_extraction.pipeline.page_reading import AnnualPage
+
+    caption = "Water Withdrawal by Each BU"
+    text = f"{caption} (unit: 10,000 tons)\nBUs 2022 2023\nModule 34 44\nTotal 100 120"
+    page = AnnualPage(text,page_index=2)
+    clause = repository.get("E3-4_11")
+    for value,label,role in (("44","Module","member"),("120","Total","total")):
+        item = {"label":caption, "period":"2023","value":value,"unit":"10,000 tons","relation":"match",
+                "attributes":{"production_stage":label}}
+        row = page.match(item,business_units=True)
+        fact, mapping = _fact(documents.document("ir-example"),clause,2,item,True,text,row)
+        assert fact.source_row_label == label and fact.value.value_raw == value
+        assert fact.identity.aggregation_role.value == role and fact.identity.aggregation_role.raw_text == label
+        assert "production_stage" not in fact.identity.dimensions
+        if label == "Total":
+            assert "business_segment" not in fact.identity.dimensions and mapping.match == "match"
+        else:
+            segment = fact.identity.dimensions["business_segment"]
+            assert segment.raw_text == segment.value == label and mapping.match == "different"
+            assert segment.evidence[0].row_id == "line-3"
+            assert not mapping.scope_ids and [(v.axis,v.reported,v.expected) for v in mapping.scope_differences] == [
+                ("aggregation_role","member","total")]
+        assert {e.role for e in fact.evidence} == {"value","column_header","table","row"}
+        for e in fact.evidence:
+            if e.char_start is not None:
+                assert text[e.char_start:e.char_end] == e.excerpt
+    item = {"label":caption, "period":"2023","value":"44","unit":"10,000 tons","attributes":{"aggregation_role":"share"}}
+    fact,_ = _fact(documents.document("ir-example"),clause,2,item,True,text,page.match(item,business_units=True))
+    assert fact.identity.aggregation_role.value == "share"
+
+
+def test_business_unit_physical_frame_binds_cell_and_source_columns(documents,repository):
+    from esg_extraction.pipeline.engine import _fact
+    from esg_extraction.pipeline.page_reading import AnnualPage
+
+    def part(key, text):
+        return TextEvidence(object_id=key,object_type="cell",page_index=2,text=text)
+    caption = "Water Withdrawal by Each BU"
+    headers = {key:[part("heading-"+key,label)] for key,label in (("c0","BUs"),("c1","2022"),("c2","2023"))}
+    row = EvidenceRow(row_id="r4",label="Cell",label_sources=[part("r4c0","Cell")],row_role="data",
+        context_columns={"c0":part("r4c0","Cell")},cells=[
+            EvidenceCell(page_index=2,cell_id="r4c1",column_id="c1",raw_text="4"),
+            EvidenceCell(page_index=2,cell_id="r4c2",column_id="c2",raw_text="8")])
+    frame = EvidenceFrame(object_id="table-a",kind="table",page_index=2,title=caption,
+        title_sources=[part("caption",caption)],column_sources=headers,rows=[row],digest="table-a")
+    for text in ("",caption+"\nBUs 2022 2023\nCell 4 8"):
+        p=AnnualPage(text,[frame],page_index=2)
+        item={"label":caption,"period":"2023","unit":"m³","value":"8","relation":"match"}
+        source=p.match(item,business_units=True)
+        assert source["row_ref"] == "table-a/r4"
+        fact,_ = _fact(documents.document("ir-example"),repository.get("E3-4_11"),2,item,True,text,source)
+        assert fact.source_row_label == "Cell" and "production_stage" not in fact.identity.dimensions
+        assert fact.identity.dimensions["business_segment"].evidence[0].object_id == "r4c0"
+        assert {e.object_id for e in fact.evidence} >= {"r4c2","heading-c2","r4c0","heading-c0","caption"}
+    legacy = frame.model_copy(update={"rows":[row.model_copy(update={"context_columns":{}})]})
+    source = AnnualPage("",[legacy],page_index=2).match(item,business_units=True)
+    assert source["member_table"]["scope_source"]["object_id"] == "r4c0"
+    frame = frame.model_copy(update={
+        "column_sources":{**headers,"c3":[part("heading-stage","Production stage")]},
+        "rows":[row.model_copy(update={"context_columns":{**row.context_columns,"c3":part("r4c3","Cell")}})]})
+    source = AnnualPage("",[frame],page_index=2).match(item,business_units=True)
+    fact,_ = _fact(documents.document("ir-example"),repository.get("E3-4_11"),2,item,True,"",source)
+    assert fact.identity.dimensions["business_segment"].value == "Cell"
+    assert fact.identity.dimensions["production_stage"].value == "cell"

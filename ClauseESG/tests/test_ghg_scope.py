@@ -10,6 +10,30 @@ def clauses():
     return ClauseRepository(Path(__file__).resolve().parents[1] / "clauses")
 
 
+def test_absolute_scope1_row_topic_keeps_narrower_topics_and_measurement_units(clauses):
+    clause = clauses.get("E1-6_07")
+
+    def topic(label, unit, supplied=None):
+        attributes = {"source_row_topic": supplied} if supplied else {}
+        axes, _ = printed_scope_axes(clause, label, attributes, unit)
+        return axes.get("source_row_topic")
+
+    for label, unit in (("Scope 1 GHG Emissions (Metric Tons CO2eq)", "Metric Tons CO2eq"),
+                        ("Scope 1: Direct GHG emissions", "tCO2e"), ("Direct Emissions", "tonnes of CO2e"),
+                        ("Direct (Scope 1) GHG emissions - Total", "10,000 tCO2e"),
+                        ("Scope 1 Total GHG emissions", "tCO2e"),
+                        ("范围一温室气体排放量", "吨二氧化碳当量")):
+        assert topic(label, unit) == (label, "direct_ghg_emissions")
+    assert topic("Scope 1 GHG Emissions", "tCO2e", "Polysilicon") is None
+    for legacy in ({"value": "Polysilicon"}, ["Polysilicon"]):
+        assert topic("Scope 1 GHG Emissions", "tCO2e", legacy) is None
+    assert topic("Direct Emissions", "tonnes") is None
+    assert topic("Scope 1 GHG Emissions", "tCO2e/MW") is None
+    for label in ("Scope 1 and 2 GHG Emissions", "Scope 1 emissions reduction",
+                  "Scope 1 emissions from polysilicon", "Direct (Scope 1) GHG emissions - Stationary combustion sources"):
+        assert topic(label, "tCO2e") is None
+
+
 CANADIAN_SENTENCE = (
     "In 2022, our total scope 1 direct GHG emissions were 75,647 tCO ₂ e, "
     "or tons of CO ₂ equivalent, and scope 2 indirect GHG emissions were "

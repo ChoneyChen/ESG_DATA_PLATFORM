@@ -73,11 +73,31 @@ class Match:
     annual: bool = False
 
 
+def _literal_pattern(term, folded, labels):
+    """Protect Latin word starts, short codes and ordinals in literal page matches."""
+    if not re.match(r"[a-z]", folded):
+        return None
+    if re.search(r"\b[ivx]+$|\d$", folded):
+        ending = r"(?![a-z0-9])"
+    elif re.fullmatch(r"[A-Za-z]+", term) and sum(char.isupper() for char in term) >= 2:
+        ending = r"s?(?![a-z])"
+    else:
+        ending = ""
+    # A compound such as 'wastewater discharge' is a valid spelling of the
+    # shorter search phrase only when the clause also declares the compound.
+    forms = [name for name in labels if name.endswith(folded)
+             and re.fullmatch(r"[a-z]+", name[:-len(folded)])]
+    alternatives = "|".join(re.escape(name) for name in [folded, *forms])
+    return re.compile(rf"(?<![a-z])(?:{alternatives}){ending}")
+
+
 class PageQuery:
     def __init__(self, clause):
         intent = compile_search_plan(clause)["page"]
         phrases = list(dict.fromkeys([*intent["exact_terms"], *intent["positive_terms"]]))
         self.terms = [(term, fold(term), term in intent["exact_terms"]) for term in phrases if not term.startswith("re:")]
+        labels = tuple(dict.fromkeys(folded for _, folded, _ in self.terms))
+        self.literal_patterns = {term: _literal_pattern(term, folded, labels) for term, folded, _ in self.terms}
         self.lexical = LexicalQuery(phrases)
         self.vocabulary = []
         for terms in intent["vocabulary_groups"].values():
@@ -100,7 +120,8 @@ class PageQuery:
         return matches
 
     def match(self, normalized, words):
-        literal = [(term, exact) for term, folded, exact in self.terms if folded in normalized]
+        literal = [(term, exact) for term, folded, exact in self.terms if folded in normalized
+                   and (self.literal_patterns[term] is None or self.literal_patterns[term].search(normalized))]
         if literal:
             score = sum(3 if exact else 1 for _, exact in literal)
             result = Match(score, "phrase", [term for term, _ in literal], exact=any(exact for _, exact in literal))
@@ -162,7 +183,11 @@ def page_plan(pages, clauses, page_limit, hint_pages=(), *, record=None):
             matches[key][i] = hit
         if literal_targets and ANNUAL_HEADER.search(text):
             for row in AnnualPage(text).declared(literal_targets):
-                hit = matches[row["clause_key"]][i]
+                key = row["clause_key"]
+                if (row.get("reported_context", {}).get("business_segment")
+                        and clauses[key].value.fixed_axes.get("aggregation_role") == "total"):
+                    continue
+                hit = matches[key][i]
                 if not hit.annual:
                     hit.score += 8
                     hit.direct_match = True

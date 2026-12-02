@@ -493,8 +493,10 @@
 | [tools/build_documentation.py](../../tools/build_documentation.py) | Generate source and HTTP references without importing services or reading runtime data. |
 | [tools/check_contracts.py](../../tools/check_contracts.py) | Validate/reindex independent clauses and publish machine-readable module contracts. |
 | [tools/contract_types.py](../../tools/contract_types.py) | Development-only JSON Schema to TypeScript renderer shared by module exporters. |
+| [tools/controlled_page_reading.py](../../tools/controlled_page_reading.py) | Run or rescore one controlled PDF-reading arm using the product extraction pipeline. |
 | [tools/export_console_types.py](../../tools/export_console_types.py) | Export Console's data types from authoritative Python contracts. |
 | [tools/score_page_reading.py](../../tools/score_page_reading.py) | Score frozen extraction results against independently reviewed PDF cells. No model or service calls. |
+| [tools/test_controlled_page_reading.py](../../tools/test_controlled_page_reading.py) | Exercise the controlled reading arms without credentials, network or inference. |
 | [tools/test_score_page_reading.py](../../tools/test_score_page_reading.py) | The evaluation itself must preserve same-valued rows and fiscal periods. |
 | [tools/verify_standalone.py](../../tools/verify_standalone.py) | Install SDK wheels outside the checkout and start the current HTTP consumer. |
 | [tools/verify_worker.py](../../tools/verify_worker.py) | Execute the installed worker outside the checkout against an explicit empty document port. |

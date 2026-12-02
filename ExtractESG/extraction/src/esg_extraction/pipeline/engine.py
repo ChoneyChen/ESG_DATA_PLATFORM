@@ -37,7 +37,7 @@ from .ports import DocumentUnavailable, ProviderInterruption
 from .statistics import RunStatistics
 
 
-ENGINE_VERSION = "page-reader-3.13.3"
+ENGINE_VERSION = "page-reader-3.13.4"
 PRINTED_DENOMINATOR = attribute_start("denominator", "分母", "identity")
 PAGE_INSTRUCTIONS = """Fill each requested clause independently from the current PDF page. Read the first image when present. Use its text to check spelling and digits. Copy the applicable printed label, period and attributes. Observe which rows and years a footnote covers. Copy the named entity, boundary, method and qualifiers when stated. Omit unknown fields."""
 MEASUREMENT_INSTRUCTIONS = """Read totals and relevant breakdowns across all printed columns, in print order. table_year_headers lists possible native headings; use the heading actually attached to each row, including earlier and first columns. For annual_rows, copy the supplied row_ref with that row. Distinguish repeated labels under separate sites, entities or tables even when the values coincide. Check the printed row context and legend for entity, boundary, method, denominator and actual/target/forecast. Copy only the applicable qualifiers. For a row or series, use the printed row label and put unit, attributes and relation on the item once. measurements lists each printed period's value or explicit missing disclosure. Use overrides only where they apply. Apply preceding_page column headings only to a clearly continued table. Copy every quantity from the current page. Copy the complete printed quantity including about, ~, ≥, range endpoints, multiplier, chemistry and denominator. Keep printed zeros. Skip unexplained blanks, dashes, slash and N/A. A counted Not Disclosed group still has a value. Return explicit numeric roles with code and printed raw_text. In historical performance tables cite the printed heading or row label for actual, distinguish targets, forecasts and restatements by column, and use the printed row label for the clause relation. A year alone establishes neither actual nor baseline. A target or limit is different when actual results are requested."""
@@ -521,6 +521,14 @@ def _bound_attributes(item, clause, row, page_text):
     attributes = item.get("attributes")
     attributes = dict(attributes) if isinstance(attributes, dict) else {}
     printed = row.get("reported_context", {}) if row else {}
+    if row and "member_table" in row:
+        if "business_segment" not in printed:
+            attributes.pop("business_segment", None)
+        # A BU called "Cell" identifies a unit. A separately headed stage column
+        # can independently state a production stage with the same wording.
+        stage = _text(attributes, "production_stage")
+        if stage and quote_key(stage) == quote_key(row["member_table"]["member"]) and not printed.get("production_stage"):
+            attributes.pop("production_stage")
     for name, wording in printed.items():
         if not _text(attributes, name):
             attributes[name] = wording
@@ -570,6 +578,7 @@ def _fact(document, clause, page_index, item, visual, page_text="", source_row=N
 
     evidence = [location]
     row_ref = None
+    printed_label = label
     if source_row and same_printed(source_row["printed_cells"].get(period), raw):
         row_ref = source_row["row_ref"]
         cell = source_row.get("evidence", {}).get(period)
@@ -577,6 +586,11 @@ def _fact(document, clause, page_index, item, visual, page_text="", source_row=N
             evidence = [location, *(EvidenceLocation(**entry, source_snapshot=document.snapshot_id) for entry in cell)]
         else:
             evidence = [location.model_copy(update={"row_id": row_ref, "column_id": period})]
+        if member_table := source_row.get("member_table"):
+            printed_label = member_table["member"]
+            label = member_table["title"]
+            evidence.extend(EvidenceLocation(**source, source_snapshot=document.snapshot_id)
+                            for source in [member_table["scope_source"], *member_table["headings"]])
 
     def field(text, value):
         # Page provenance describes the source of the transcription, not its verification status.
@@ -613,11 +627,18 @@ def _fact(document, clause, page_index, item, visual, page_text="", source_row=N
                         reported = reported.model_copy(update={"evidence": [
                             EvidenceLocation(**source, source_snapshot=document.snapshot_id)]})
                 target[name] = reported
-    scoped_fields, unconfirmed = printed_scope_axes(clause, label, attributes)
+    scoped_fields, unconfirmed = printed_scope_axes(clause, label, attributes, unit)
     for name, (words, code) in scoped_fields.items():
         target = axes if clause.attributes[name].source == "identity" and name in ReportedContext.model_fields else dimensions
         target[name] = field(words, code)
         recognized[name] = code
+    if row_ref and (table := source_row.get("member_table")) and "aggregation_role" in clause.attributes:
+        if recognized.get("aggregation_role") in {None, "member", "total"}:
+            role = "member" if "business_segment" in source_row["reported_context"] else "total"
+            axes["aggregation_role"] = ReportedField(state="stated", raw_text=table["member"], value=role,
+                evidence=[EvidenceLocation(**source, source_snapshot=document.snapshot_id)
+                          for source in [table["scope_source"], *table["headings"]]])
+            recognized["aggregation_role"] = role
     combined_scope = reported_combined_ghg_scope(clause, label)
     if combined_scope:
         dimensions["ghg_scope"] = field(label, combined_scope)
@@ -657,14 +678,14 @@ def _fact(document, clause, page_index, item, visual, page_text="", source_row=N
         fields = {name: _text(structure, name) for name in QualitativeStructure.model_fields} if isinstance(structure, dict) else {}
         value = QualitativePayload(statement_raw=raw,
             structure=QualitativeStructure(**fields) if any(fields.values()) else None)
-    source_parts = [document.source_sha256 or document.document_id, page_index, label, period, unit, raw]
+    source_parts = [document.source_sha256 or document.document_id, page_index, printed_label, period, unit, raw]
     if row_ref:
         source_parts.append(row_ref)
     anchor = digest(source_parts)
     fact = SourceFact(schema_version="source-fact-2.1", source_fact_id=anchor, source_anchor_id=anchor,
         document_id=document.document_id, ir_run_id=document.ir_run_id, ir_revision=document.ir_revision,
         interpretation_id=anchor, report_resource=document.report_resource, value=value,
-        source_row_label=label, identity=identity, evidence=evidence, quality="grounded",
+        source_row_label=printed_label, identity=identity, evidence=evidence, quality="grounded",
         flags=["visual_transcription" if visual else "text_transcription"])
     interpretation = digest(fact.model_dump(mode="json", exclude={"source_fact_id", "interpretation_id"}))
     fact = fact.model_copy(update={"source_fact_id": interpretation, "interpretation_id": interpretation})
@@ -869,9 +890,14 @@ class ExtractionBackbone:
                     continue
                 if isinstance(item.get("measurements"), list):
                     record_disclosure(key, item, index, notes)
+                quantitative = annual_page and clauses[key].data_kind == "quantitative"
+                business_units = "business_segment" in clauses[key].attributes
+                group_row = (annual_page.match(item, literal_rows, business_units=business_units)
+                             if quantitative and business_units and item.get("measurements") else None)
                 for row in item_columns(item):
                     record_disclosure(key, row, index, notes)
-                    source_row = annual_page.match(row, literal_rows) if annual_page and clauses[key].data_kind == "quantitative" else None
+                    source_row = group_row if group_row and "member_table" in group_row else (
+                        annual_page.match(row, literal_rows, business_units=business_units) if quantitative else None)
                     output = _fact(document, clauses[key], index, row, visual, page_text[index], source_row)
                     if not output:
                         continue

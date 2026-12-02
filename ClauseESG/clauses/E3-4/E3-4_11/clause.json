@@ -75,6 +75,17 @@
         }
       ]
     },
+    "business_segment": {
+      "context_levels": [
+        "local"
+      ],
+      "context_terms": [],
+      "description": null,
+      "label": "业务单元",
+      "reading_instruction": "取水表按业务单元披露时填写该行的业务单元原文，保留各年数值。表题和合计行不填作业务单元。只有单独写明生产工序时才另填工序。",
+      "source": "dimension",
+      "vocabulary": []
+    },
     "entity_aggregation_role": {
       "context_levels": [
         "local"
@@ -289,7 +300,7 @@
     }
   },
   "blocking_reasons": [],
-  "clause_digest": "a195448697a7fde225f4fac8d86acec20f246e9237faa41f5ccb75a66d5ce8c0",
+  "clause_digest": "d87f726b12bf34847d9a59a7b0763d0452b6d3da46e3841ecce05616a875434d",
   "clause_key": "E3-4_11",
   "data_kind": "quantitative",
   "definition": "Total water withdrawals。取水总量。耗水是进入边界后未排回水环境或第三方的水量，不等于取水或用水；循环利用量可包含多次利用，不能用其与取水直接相加。储水是存量，储水变化允许负数。水风险区域及定义、测量方法、运营边界必须保留。",
@@ -515,6 +526,20 @@
         "extensions": {},
         "key": "observed_production_stage",
         "label": "生产工序",
+        "required_for_confirmation": false,
+        "role": "reported_dimension",
+        "type_hint": "text"
+      },
+      {
+        "binding": {
+          "attribute": null,
+          "key": "business_segment",
+          "source": "dimension"
+        },
+        "description": null,
+        "extensions": {},
+        "key": "observed_business_segment",
+        "label": "业务单元",
         "required_for_confirmation": false,
         "role": "reported_dimension",
         "type_hint": "text"
@@ -845,7 +870,8 @@
         "water_risk_class",
         "aggregation_role",
         "site",
-        "production_stage"
+        "production_stage",
+        "business_segment"
       ],
       "missing_action": "annotate"
     },
@@ -941,6 +967,9 @@
         "替代水源",
         "替代水",
         "alternative source"
+      ],
+      "annual_read_labels": [
+        "Water Withdrawal by Each BU"
       ],
       "change": [
         "re:(?:减少量|下降|降低|增加量|增长|变化|同比|节约|节省|节能量|减排|避免|抵消|抵銷|\\b(?:reduc\\w*|decreas\\w*|increas\\w*|changes?|sav(?:e|ed|ing|ings)|avoid\\w*|displac\\w*|offset\\w*|targets?|baseline)\\b|目标|基准)"

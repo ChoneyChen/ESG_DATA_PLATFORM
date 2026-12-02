@@ -34,6 +34,38 @@ def test_quantitative_phrase_precedes_document_wide_words(repository):
     assert rows[1]["basis"] == "phrase"
 
 
+@pytest.mark.parametrize(("key", "unrelated", "disclosure", "term"), [
+    ("E2-4_03", "Supplier code of conduct and our governance body", "COD and BOD5 from wastewater", "COD"),
+    ("E2-4_02", "Sustainable development. Staff advocate for green jobs.", "Fine dust (PM10) and VOCs", "PM"),
+    ("E1-6_07", "Indirect emissions. Business scope includes recycling.", "Direct emissions (scope I)", "Direct emissions"),
+])
+def test_latin_codes_and_scope_names_match_printed_words(repository, key, unrelated, disclosure, term):
+    page, rows = rank(repository, key, [unrelated, disclosure])
+    assert page == 1 and rows[0]["basis"] != "phrase"
+    assert term in rows[1]["terms"]
+
+
+def test_clause_declared_compound_is_an_accepted_spelling(repository):
+    _, rows = rank(repository, "E3-4_12", ["Industrial wastewater discharge volume"])
+    assert {"water discharge", "wastewater discharge"} <= set(rows[0]["terms"])
+
+
+def test_total_withdrawal_precedes_a_business_unit_breakdown(repository):
+    page, rows = rank(repository, "E3-4_11", [
+        "Water Withdrawal by Each BU (unit: 10,000 tons)\nBUs 2022 2023\nCell 1753.92 3763.88\nOthers 38.53 69.61",
+        "Total water withdrawal 3447.07 6214.60",
+    ])
+    assert page == 1 and rows[1]["basis"] == "printed_label"
+    assert not rows[0]["annual_row"]
+
+
+def test_printed_total_within_business_unit_table_keeps_annual_priority(repository):
+    _, rows = rank(repository, "E3-4_11", [
+        "Water Withdrawal by Each BU (unit: 10,000 tons)\nBUs 2022 2023\nCell 12 18\nOthers 8 12\nTotal 20 30",
+    ])
+    assert rows[0]["annual_row"]
+
+
 def test_printed_quantity_after_vocab_needs_compatible_unit(repository):
     page, rows = rank(repository, "E3-4_01", [
         "Water consumption accounted for 47% of all operations.",

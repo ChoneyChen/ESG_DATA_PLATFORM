@@ -52,6 +52,22 @@ check_contracts --write统一生成Schema、Console类型和数据库类型，�
 
 科研比较的修改先用两边的物理原页核对数值、单位及实际口径，再重放同公司的跨报告观测对。记录改变的判断与理由，并以相邻污染物、不同期间、较窄统计范围等真实样本复核。重述方向应同时验证既有发布快照和新预览的选择。
 
+### 同模型读页对照
+
+用 `tools/controlled_page_reading.py` 对同一份冻结 PDF、原生页文本、条款和独立标注逐臂验收。每次选择一臂，`candidate-text` 与 `candidate-vision` 固定候选页和首读策略，仅改变是否发送原图。`native-primary` 与 `full` 使用本版页选择器，后者允许定向补读。`oracle-text` 与 `oracle-vision` 读取标注确认的正确页；`oracle-annual` 开启缺失年度补读，`oracle-full` 再允许斜线缺项补读。正确页实验只评该页读数，生产选页命中率取自原生选页臂。
+
+先用 `simulate` 将同样的正式 DeepSeek 请求送至内存响应器，核对页、请求体摘要和调用预算。以下示例使用已冻结的报告包，运行时将路径替换为对应研究材料。每臂的输出目录应为新目录。
+
+```sh
+python tools/controlled_page_reading.py simulate \
+  --fixture "$study_fixture" --report lenovo2022 --clause "$study_fixture/water-clause.json" \
+  --provider deepseek --model deepseek-flash --arm oracle-text --output "$study_output"
+```
+
+冻结包包含 `<报告>-frozen.json`（PDF 身份、候选页、正确页、调用预算）、`<报告>-reference.json`（独立标注）、`holdout/<报告>.pdf` 与 `experiment-inputs/<报告>/` 内的整份页文本、文档身份、冻结页图和摘要。所有对照臂须使用同一引擎指纹、条款摘要、模型、页面预算、调用预算及输出 token 上限。实际请求页、文本摘要、页图摘要、耗时和调用回执写入该臂目录。
+
+已授权的云端实验使用 `cloud`，显式指定 `--control` 为专用表单所连接的开发后端 control 目录。入口通过产品模型端口取出已保存的配置，使用独立运行库、产物目录和共享模型执行锁。可用 `--first-body-sha256` 绑定同臂离线预演的请求体，用 `--max-calls` 和 `--timeout` 指定本次实验上限。单个 HTTP 错误不重试。采用独立的 `replay` 模式及 `--run-dir` 对已有封存结果重新评分；模拟、历史结果以及本次真实模型读数分开记录，供应商未生成结果时本次质量分为空。
+
 ## 兼容与变更控制
 
 接口或字段含义改变，先明确新旧消费者及旧冻结数据读取策略；破坏性改动提升合同版本。单条编辑使用expected_digest；发布预览/资源修订沿用各自并发语义。不要为“向后兼容”恢复已退役体系，也不能静默重解释旧事实。

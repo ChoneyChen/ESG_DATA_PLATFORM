@@ -1,6 +1,6 @@
 """Compact native-text hints for reading printed rows and their notes."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 import re
 import unicodedata
 
@@ -16,6 +16,10 @@ NOTE_MARKER = re.compile(r"(?:\bnotes?\s*|注(?:释)?\s*)(\d{1,2})(?!\d)", re.I)
 NOTE_LINE = re.compile(r"^\s*(?:[（(](\d{1,2})[)）]|(?:note\s+|注\s*)(\d{1,2})\s*[:：])\s*(.+)", re.I)
 EMPTY_PRINTED = re.compile(r"(?:[-–—－/／]+|n[/.]?a|none|null|无)[.。]?", re.I)
 YEAR = re.compile(r"(?<!\d)(?:19|20|21)\d{2}(?!\d)")
+BU_HEADING = re.compile(r"(?:BUs?|business units?|业务单元|事业部|业务分部)", re.I)
+BU_CAPTION = re.compile(r"\bby (?:each |individual )?(?:BUs?|business units?)\b|按(?:业务单元|事业部|业务分部)", re.I)
+CAPTION_UNIT = re.compile(r"\s*[(（](?:units?|单位)\s*[:：]\s*([^()（）]+)[)）]\s*$", re.I)
+TOTAL_MEMBER = re.compile(r"total|grand total|all business units|合计|总计|全部业务单元", re.I)
 
 
 def quote_key(text):
@@ -36,6 +40,7 @@ CONTEXT_HEADINGS = {
     "entity": "reporting_entity", "reporting entity": "reporting_entity", "统计主体": "reporting_entity",
     "method": "measurement_method", "方法": "measurement_method",
     "denominator": "denominator", "分母": "denominator",
+    "production stage": "production_stage", "manufacturing stage": "production_stage", "生产工序": "production_stage",
 }
 
 
@@ -49,6 +54,8 @@ class AnnualPage:
 
     def __init__(self, page_text, frames=(), page_index=0):
         self.lines = page_text.splitlines()
+        self.page_text = page_text
+        self.page_index = page_index
         self.line_keys = [quote_key(line) for line in self.lines]
         self.headers = {}
         self.physical = []
@@ -101,6 +108,118 @@ class AnnualPage:
                     self.physical.append(dict(label=row.label, aliases=aliases, row_ref=f"{frame.object_id}/{row.row_id}",
                         row_context=" | ".join(filter(None, (frame.title, row.section, row.label, row.unit_raw))),
                         periods=list(printed), printed_cells=printed, evidence=evidence, **extra))
+                    if frame.title and BU_CAPTION.search(frame.title):
+                        cols = [col for col, headings in frame.column_sources.items()
+                                if any(BU_HEADING.fullmatch(h.text.strip()) for h in headings)]
+                        if len(cols) != 1:
+                            continue
+                        col = cols[0]
+                        source = row.context_columns.get(col)
+                        if source is None and len(row.label_sources) == 1 and row.label == row.label_sources[0].text:
+                            other_cols = set(frame.column_sources) - {c.column_id for c in row.cells}
+                            if other_cols == {col}:
+                                source = row.label_sources[0]
+                        if source:
+                            member = source.text.strip()
+                            self.physical[-1]["member_table"] = dict(title=frame.title, table_ref=frame.object_id,
+                                member=member, scope_source={**_source_text(source, "row"), "row_id":row.row_id, "column_id":col},
+                                headings=[*({**_source_text(h, "column_header"), "column_id":col} for h in frame.column_sources[col]),
+                                          *(_source_text(t, "table") for t in frame.title_sources if BU_CAPTION.search(t.text))])
+        self._business_rows = None
+
+    def _native_business_rows(self):
+        headers = [i for i, group in self.headers.items() if group and group[0] == i
+                   and (years := ANNUAL_HEADER.search(self.lines[i]))
+                   and BU_HEADING.fullmatch(self.lines[i][:years.start()].strip()) and not self.lines[i][years.end():].strip()]
+        if not headers:
+            return []
+        captions = [i for i, line in enumerate(self.lines) if BU_CAPTION.search(line)
+                    and (CAPTION_UNIT.search(line) or BU_CAPTION.search(line).end() == len(line.rstrip()))]
+        offsets, offset = [], 0
+        for line in self.page_text.splitlines(keepends=True):
+            offsets.append(offset)
+            offset += len(line)
+        def location(line, span, column, role):
+            start, end = span
+            return dict(object_type="pdf_page", object_id=f"pdf-page-{self.page_index+1}", page_index=self.page_index,
+                        excerpt=self.lines[line][start:end], char_start=offsets[line]+start, char_end=offsets[line]+end,
+                        row_id=f"line-{line+1}", column_id=column, role=role)
+        rows = []
+        for h in headers:
+            # Detached captions occur in column-major PDF text. A sole named title
+            # and sole BU header can still identify the table. Multiple tables need local titles.
+            nearby = [i for i in captions if i < h and not any(line.strip() for line in self.lines[i+1:h])]
+            chosen = nearby or (captions if len(headers) == len(captions) == 1 else [])
+            if len(chosen) != 1:
+                continue
+            title = self.lines[chosen[0]].strip()
+            title_start = self.lines[chosen[0]].index(title)
+            headings = [location(chosen[0],(title_start,title_start+len(title)),None,"table"),
+                        location(h,BU_HEADING.search(self.lines[h]).span(),"business_segment","column_header")]
+            years = list(YEAR.finditer(self.lines[h]))
+            pattern = re.compile(r"^\s*(\S(?:.*?\S)?)\s+" + r"\s+".join(f"({CELL})" for _ in years) + r"\s*$", re.I)
+            for i in range(h+1, len(self.lines)):
+                if not self.lines[i].strip():
+                    continue
+                cells = pattern.fullmatch(self.lines[i])
+                if not cells or not any(c.isalpha() for c in cells[1]):
+                    break
+                ref = f"line-{i+1}"
+                evidence = {year[0]:[location(i,cells.span(n),year[0],"value"),location(h,year.span(),year[0],"column_header")]
+                            for n,year in enumerate(years,2)}
+                rows.append(dict(label=cells[1], row_ref=ref, printed_cells={year[0]:cells[n] for n,year in enumerate(years,2)},
+                    evidence=evidence, member_table=dict(title=title,table_ref=f"line-{h+1}",member=cells[1],
+                    headings=headings, scope_source=location(i,cells.span(1),"business_segment","row"))))
+        return rows
+
+    def business_rows(self):
+        if self._business_rows is None:
+            physical = [row for row in self.physical if "member_table" in row]
+            native = self._native_business_rows()
+            def identity(row):
+                table = row["member_table"]
+                return quote_key(table["title"]), quote_key(table["member"]), tuple(sorted(row["printed_cells"].items()))
+            physical_counts = Counter(identity(row) for row in physical)
+            native_counts = Counter(identity(row) for row in native)
+            combined = physical + [row for row in native if not (
+                physical_counts[identity(row)] == native_counts[identity(row)] == 1)]
+            self._business_rows = []
+            for row in combined:
+                table = row["member_table"]
+                member = table["member"]
+                context = {} if TOTAL_MEMBER.fullmatch(member) else {"business_segment": member}
+                self._business_rows.append({**row, "label":member, "row_context":f"{table['title']} | {member}",
+                    "periods":list(row["printed_cells"]), "reported_context":{**row.get("reported_context",{}), **context},
+                    "context_evidence":{**row.get("context_evidence",{}), "business_segment":table["scope_source"]}})
+        return self._business_rows
+
+    def _business_match(self, item, label, declared):
+        key = quote_key(label)
+        references = {r["row_ref"] for r in declared if r.get("clause_key") == item.get("clause_key") and "member_table" in r}
+        rows = []
+        for row in self.business_rows():
+            table = row["member_table"]
+            caption = CAPTION_UNIT.sub("", table["title"]).strip()
+            if key in {quote_key(caption), quote_key(table["title"])} or (row["row_ref"] in references and (
+                    key == quote_key(table["member"]) or (not key and item.get("row_ref") == row["row_ref"]))):
+                rows.append(row)
+        if not rows:
+            return False, None
+        if ref := item.get("row_ref"):
+            rows = [row for row in rows if row["row_ref"] == ref]
+        if len({r["member_table"]["table_ref"] for r in rows}) != 1:
+            return True, None
+        values = [v for v in item_columns(item) if isinstance(v.get("value"), str) and isinstance(v.get("period"), str)]
+        for value in values:
+            attributes = value.get("attributes")
+            segment = attributes.get("business_segment") if isinstance(attributes, dict) else None
+            if isinstance(segment, str) and segment.strip():
+                rows = [row for row in rows if quote_key(segment) == quote_key(row["member_table"]["member"])]
+            if isinstance(unit := value.get("unit"), str) and unit.strip():
+                rows = [row for row in rows if not (printed := CAPTION_UNIT.search(row["member_table"]["title"]))
+                        or quote_key(unit) == quote_key(printed[1])]
+            rows = [row for row in rows if same_printed(row["printed_cells"].get(value["period"]), value["value"])]
+        return True, rows[0] if values and len(rows) == 1 else None
 
     def rows(self, label, exclusions=()):
         key = quote_key(label), tuple(exclusions)
@@ -210,6 +329,13 @@ class AnnualPage:
         for key, clause in clauses.items():
             vocab = clause.reading.vocabulary
             for label in vocab.get("annual_read_labels", ()):
+                if BU_CAPTION.search(label) and "business_segment" in clause.attributes:
+                    members = [row for row in self.business_rows()
+                               if quote_key(CAPTION_UNIT.sub("",row["member_table"]["title"])) == quote_key(label)]
+                    for row in members:
+                        rows[(key,row["row_ref"])] = {**row, "clause_key":key}
+                    if members:
+                        continue
                 for row in self.rows(label, vocab.get("annual_read_exclusions", ())):
                     cells = row["printed_cells"].values()
                     if (any(parse_number(c) is not None for c in cells)
@@ -223,9 +349,14 @@ class AnnualPage:
                 row["requires_ref"] = True
         return list(rows.values())
 
-    def match(self, item, declared=()):
+    def match(self, item, declared=(), *, business_units=False):
         label = item.get("label")
-        if not isinstance(label, str) or not label.strip():
+        label = label.strip() if isinstance(label, str) else ""
+        if business_units or any("member_table" in r and r["clause_key"] == item.get("clause_key") for r in declared):
+            applies, row = self._business_match(item,label,declared)
+            if applies:
+                return row
+        if not label:
             return None
         exact = self.rows(label)
         candidates = exact or [r for r in declared if r["clause_key"] == item.get("clause_key")]
@@ -258,7 +389,7 @@ def same_printed(expected, actual):
 
 
 def reading_hint(row):
-    return {key: value for key, value in row.items() if key not in {"evidence", "aliases", "context_evidence"}}
+    return {key: value for key, value in row.items() if key not in {"evidence", "aliases", "context_evidence", "member_table"}}
 
 
 def item_columns(item):

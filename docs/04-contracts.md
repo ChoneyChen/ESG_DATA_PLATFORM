@@ -38,6 +38,8 @@
 
 展示组只列成员，命名集合只列条款ID。结构描述没有data_kind，不输出第三类事实。保存当前条款产生新摘要；运行输入冻结副本，编辑不能静默改写旧结果。
 
+取水总量合同 E3-4_11 的 `business_segment` 保留业务单元的印刷名称，`production_stage` 单独记录原表指明的工序。按 BU 拆列的表中，业务行记录 `aggregation_role=member`，合计行单独解释。范围一合同 E1-6_07 的 `source_row_topic` 可由该条声明的绝对排放行名和相容印刷单位确认；原值已带更窄的系列限定时保留该限定。组织名、运营控制边界及适用期间分别取自相应披露。
+
 ## 两类数据合同
 
 SourceFact 包含原值、事实和来源标识、可选实际身份及页位置。线上类型为 `value.kind` 的 `quantitative` 或 `assertion`，分别对应条款的 `quantitative`、`qualitative`。2.1 允许用 `pdf_page` 记录原页转录。老事实 2.0 按原物理摘录约束读取。

@@ -121,8 +121,11 @@
       ],
       "context_terms": [],
       "description": null,
-      "label": "source_row_topic",
-      "reading_instruction": null,
+      "label": "印刷行计量主题",
+      "printed_scope_vocabulary": {
+        "direct_ghg_emissions": "absolute_direct_ghg_row"
+      },
+      "reading_instruction": "记录此印刷行实际计量的指标。若分段表另列工序或业务系列，保留适用于该值的具体行主题。主体、组织边界、核查机构和核算期间分别填写对应属性。",
       "source": "dimension",
       "vocabulary": []
     },
@@ -146,7 +149,7 @@
     }
   },
   "blocking_reasons": [],
-  "clause_digest": "69ffb862171f3f1a29d9dde77683e8599905f937bdf8734d12b54676a5dcdcdc",
+  "clause_digest": "95e7a8df60c6e71c0094f4dc673acd1478fb17aac80229263b3ec0d35de950ca",
   "clause_key": "E1-6_07",
   "data_kind": "quantitative",
   "definition": "范围1温室气体排放总量",
@@ -652,7 +655,8 @@
     "instructions": [
       "范围1温室气体排放总量",
       "Direct emissions / Indirect emissions 等简短行名只有在实际 CO2 当量单位、温室气体表头或适用脚注明确支持时才按对应范围读取；保留全部披露期间。单有直接/间接排放字样不证明其为温室气体排放。",
-      "单位字段照抄实际行、单位列或同表表头。Metric Tons CO₂ 只写原表的 CO₂，不补 e/eq；CO₂ (ten thousand tons) 同时保留 CO₂ 和 ten thousand tons。若报告明确印为 CO₂e 或 CO₂eq，再照抄该记号。不要以指标的标准单位代替报告的原印刷单位。"
+      "单位字段照抄实际行、单位列或同表表头。Metric Tons CO₂ 只写原表的 CO₂，不补 e/eq；CO₂ (ten thousand tons) 同时保留 CO₂ 和 ten thousand tons。若报告明确印为 CO₂e 或 CO₂eq，再照抄该记号。不要以指标的标准单位代替报告的原印刷单位。",
+      "核查声明可直接披露实绩。分别读取温室气体清单列明的组织、核查期间、排放行和组织边界。覆盖多个场址只说明核查范围。把运营控制法或权益份额法记录为组织边界，保留报告明示的主体类型。"
     ],
     "operator": "ghg_scope",
     "rules": [
@@ -770,6 +774,12 @@
     ],
     "schema_version": "clause-reading-1.1",
     "vocabulary": {
+      "absolute_direct_ghg_row": [
+        "re:^(?:(?:gross\\s+)?scope\\s*(?:1|i)\\s*[:：–-]?\\s*(?:direct\\s+)?(?:(?:ghg|greenhouse\\s+gas)\\s+)?emissions?|(?:gross\\s+)?direct\\s+(?:(?:ghg|greenhouse\\s+gas)\\s+)?emissions?(?:\\s*\\(scope\\s*(?:1|i)\\))?)$",
+        "re:^(?:(?:范围|範圍|范畴|範疇)\\s*[一1]\\s*[:：]?\\s*(?:直接)?(?:温室气体|溫室氣體|ghg|碳)?排放(?:总量|總量|量)?|直接(?:温室气体|溫室氣體|ghg)排放(?:总量|總量|量)?(?:[（(](?:范围|範圍|范畴|範疇)\\s*[一1][）)])?)$",
+        "re:^direct\\s*\\(scope\\s*(?:1|i)\\)\\s*(?:ghg|greenhouse\\s+gas)\\s+emissions?(?:\\s*[-–—]\\s*total)?$",
+        "re:^scope\\s*(?:1|i)\\s+total\\s+(?:ghg|greenhouse\\s+gas)\\s+emissions?$"
+      ],
       "annual_read_exclusions": [
         "intensity",
         "reduction",

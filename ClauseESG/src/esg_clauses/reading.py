@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 from esg_data.normalize import fold
 from esg_data.literals import strip_text_footnotes
+from esg_data.quantities import standard_unit
+from esg_data.units import unit_dimension
 
 
 @dataclass
@@ -121,7 +123,17 @@ def reported_ghg_axes(clause, label, attributes):
     return axes
 
 
-def printed_scope_axes(clause, label, attributes):
+def _row_topic_wording(label, unit):
+    """Accept a publisher moving the same unit into the row heading."""
+    if not isinstance(label, str):
+        return ""
+    suffix = re.search(r"\s*[(（]([^()（）]+)[)）]\s*$", label)
+    if suffix and (measure := standard_unit(unit)) and standard_unit(suffix[1]) == measure:
+        return label[:suffix.start()].strip()
+    return label
+
+
+def printed_scope_axes(clause, label, attributes, unit=None):
     """Resolve a declared measurement or boundary using that row's printed words."""
     reported, unconfirmed = {}, []
     for axis, attribute in clause.attributes.items():
@@ -129,14 +141,26 @@ def printed_scope_axes(clause, label, attributes):
         if not terms:
             continue
         verified = None
-        for words in (label, attributes.get(axis)):
+        supplied = attributes.get(axis)
+        row_topic = axis == "source_row_topic"
+        if row_topic and unit_dimension(unit) != clause.value.unit_dimension:
+            continue
+        wordings = (label,) if row_topic else (label, supplied)
+        for words in wordings:
             if not isinstance(words, str) or not words.strip():
                 continue
+            wording = _row_topic_wording(words, unit) if row_topic else words
             codes = [code for code in terms if any(
-                _match(_vocab(clause.reading, name), words) for name in attribute.printed_groups(code))]
+                _match(_vocab(clause.reading, name), wording) for name in attribute.printed_groups(code))]
             if codes:
                 if len(codes) == 1:
-                    verified = (words, codes[0])
+                    code = codes[0]
+                    # A narrower printed series (e.g. a product or business unit) survives.
+                    if not row_topic or not supplied or any(
+                        _match(_vocab(clause.reading, name), _row_topic_wording(supplied, unit))
+                        for name in attribute.printed_groups(code)
+                    ):
+                        verified = (words, code)
                 break
         if verified:
             reported[axis] = verified
