@@ -1,7 +1,7 @@
 """Backbone dependencies are value interfaces; implementations own I/O."""
 
 from typing import Protocol
-from esg_contracts.evidence import DocumentReference, PDFPageText
+from esg_contracts.evidence import DocumentReference, EvidenceFrame, PDFPageText
 
 
 class DocumentUnavailable(RuntimeError):
@@ -22,6 +22,7 @@ class DocumentPort(Protocol):
     def pdf(self, asset_id: str) -> DocumentReference: ...
     def document(self, ir_run_id: str) -> DocumentReference: ...
     def pages(self, asset_id: str) -> list[PDFPageText]: ...
+    def page_tables(self, ir_run_id: str, page_index: int, source_snapshot: str) -> list[EvidenceFrame]: ...
     def image(self, asset_id: str, page_index: int, *, thumbnail: bool = False) -> bytes: ...
 
 

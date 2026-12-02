@@ -205,6 +205,30 @@
           "default": null,
           "title": "Period Raw"
         },
+        "source_column_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Column Id"
+        },
+        "source_row_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Row Id"
+        },
         "source_row_label": {
           "anyOf": [
             {
@@ -216,6 +240,19 @@
           ],
           "default": null,
           "title": "Source Row Label"
+        },
+        "source_row_page_index": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Row Page Index"
         },
         "state": {
           "enum": [

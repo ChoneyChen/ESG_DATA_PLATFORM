@@ -161,6 +161,13 @@
           "title": "Cells",
           "type": "array"
         },
+        "context_columns": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TextEvidence"
+          },
+          "title": "Context Columns",
+          "type": "object"
+        },
         "label": {
           "title": "Label",
           "type": "string"

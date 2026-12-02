@@ -3,6 +3,7 @@ import {afterEach, expect, it, vi} from 'vitest';
 import {FactEvidence, type OrganizedTable} from './results';
 import type {SourceFact} from '../../shared/contracts';
 import {ClauseResultPage} from './result-pages';
+import {ClausePageSelection} from './page-plan';
 import {invalidate} from '../../shared/resource';
 
 type Table = Parameters<typeof OrganizedTable>[0]['table'];
@@ -122,4 +123,21 @@ it('opens the corresponding original page while preserving printed fields and ca
   fireEvent.error(preview);
   expect(screen.getByRole('status').textContent).toContain('原页预览暂不可用');
   expect(screen.getByRole('region', {name:'报告原页'}).querySelector('a')?.getAttribute('href')).toContain('/file#page=43');
+});
+
+it('opens the frozen page plan on demand and links an excluded page back to its PDF', async () => {
+  const fixture = {clause_key: 'WATER', contract_digest: 'test', page_limit: 1, pages: [
+    {page_index: 10, rank: 1, decision: 'selected', basis: 'printed_annual_row', terms: ['Water'], routes: ['lexical']},
+    {page_index: 16, rank: 2, decision: 'page_limit', basis: 'vocabulary_value_row', terms: ['consumption'], routes: ['lexical']},
+  ]};
+  const fetchPage = vi.fn(async (_url: RequestInfo | URL) => new Response(JSON.stringify(fixture)));
+  vi.stubGlobal('fetch', fetchPage);
+  render(<ClausePageSelection runId="plan-check" clauseKey="WATER" assetId="pdf-test"/>);
+  expect(fetchPage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('查看原页入选与排除依据'));
+  await screen.findByText('consumption');
+  expect(String(fetchPage.mock.calls[0]?.[0])).toContain('/extraction/api/runs/plan-check/page-plan/WATER');
+  fireEvent.change(screen.getByRole('combobox', {name: '找页结果'}), {target: {value: 'page_limit'}});
+  expect(screen.queryByRole('link', {name: '11'})).toBeNull();
+  expect(screen.getByRole('link', {name: '17'}).getAttribute('href')).toContain('page=17');
 });

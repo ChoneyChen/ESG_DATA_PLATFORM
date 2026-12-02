@@ -58,13 +58,19 @@ export async function withdrawDataset(db,{dataset_version_id,expected_revision,a
   });
 }
 
+export async function observationPair(db,{left,right}) {
+  const rows=(await db.query(`SELECT o.observation_id,o.record,d.contract
+    FROM esg.capture_observations o LEFT JOIN esg.capture_product_definitions d USING(clause_digest)
+    WHERE o.observation_id=ANY($1)`,[[left,right]])).rows;
+  const found=new Map(rows.map(row=>[row.observation_id,row]));
+  if(!found.has(left)||!found.has(right))throw fault('not_found','Observation does not exist');
+  return {left:found.get(left).record,right:found.get(right).record,
+    left_definition:found.get(left).contract,right_definition:found.get(right).contract};
+}
+
 export async function restatementInput(db,{newer_observation_id,older_observation_id}) {
-  const read=async id=>{
-    const row=(await db.query('SELECT record FROM esg.capture_observations WHERE observation_id=$1',[id])).rows[0];
-    if(!row)throw fault('not_found','Observation does not exist');
-    return row.record;
-  };
-  return {newer:await read(newer_observation_id),older:await read(older_observation_id)};
+  const {left:newer,right:older}=await observationPair(db,{left:newer_observation_id,right:older_observation_id});
+  return {newer,older};
 }
 
 export async function recordRestatement(db,request) {
@@ -141,11 +147,14 @@ export async function productDefinitions(db,{projection_id=null,dataset_version_
 export async function researchCoverage(db,{projection_id=null,dataset_version_id=null,published_only=true,clause_key=null}) {
   if(Boolean(projection_id)===Boolean(dataset_version_id))throw fault('invalid_query','Select one product snapshot');
   if(projection_id){
-    return (await db.query(`SELECT p.projection_id,e.export_id,p.summary->'source' AS source,c.record AS coverage
+    return (await db.query(`SELECT p.projection_id,e.export_id,p.summary->'source' AS source,
+        e.manifest->>'execution_state' AS execution_state,t.clause_key,t.clause_digest,c.record AS coverage
       FROM esg.capture_projections p JOIN esg.capture_exports e USING(export_id)
-      CROSS JOIN LATERAL jsonb_array_elements(e.coverage) WITH ORDINALITY AS c(record,position)
-      WHERE p.projection_id=$1 AND ($2::text IS NULL OR c.record->>'clause_key'=$2)
-      ORDER BY c.position`,[projection_id,clause_key||null])).rows;
+      JOIN esg.capture_clause_targets t USING(export_id)
+      LEFT JOIN LATERAL jsonb_array_elements(e.coverage) AS c(record)
+        ON c.record->>'clause_key'=t.clause_key AND c.record->>'clause_digest'=t.clause_digest
+      WHERE p.projection_id=$1 AND ($2::text IS NULL OR t.clause_key=$2)
+      ORDER BY t.clause_key`,[projection_id,clause_key||null])).rows;
   }
   await datasetVersion(db,{dataset_version_id,published_only});
   return (await db.query(`WITH allowed AS (

@@ -7,11 +7,10 @@ from collections import defaultdict
 from hashlib import sha256
 
 from esg_clauses.reading import (
-    matches_reported_statement, reported_combined_ghg_scope, reported_ghg_axes, reported_label_conflict,
+    printed_scope_axes, matches_reported_statement, reported_combined_ghg_scope, reported_ghg_axes, reported_label_conflict,
     reported_scope3_category,
 )
 from esg_clauses.scope import VALUE_ROLE_CODES
-from esg_clauses.search import compile_search_plan
 from esg_contracts.data_kinds.qualitative import QualitativeStructure
 from esg_contracts.evidence import PDFPageText
 from esg_contracts.facts import (
@@ -22,28 +21,27 @@ from esg_contracts.facts import (
 from esg_contracts.results import FactBundle
 from esg_data.hashing import digest
 from esg_data.literals import has_reported_approximation, parse_number, parse_printed_measure
-from esg_data.normalize import fold
 from esg_data.periods import YEAR, parse_period, period_payload
 from esg_data.quantities import standard_unit
-from esg_data.text_search import lexical_score
 from esg_data.units import unit_dimension
 from esg_extraction.models.errors import ModelCancelled, ModelRunFailure
 from esg_extraction.models.structured_template import output_properties
 
 from .page_reading import (
-    ANNUAL_HEADER, EMPTY_PRINTED, NOTE_MARKER, annual_headers, applicable_numbered_note, declared_annual_rows,
-    missing_annual_periods, numbered_notes, quote_key,
+    ANNUAL_HEADER, EMPTY_PRINTED, NOTE_MARKER, AnnualPage, annual_headers, numbered_note_row,
+    item_columns, missing_annual_periods, numbered_notes, quote_key, reading_hint, same_printed,
 )
+from .page_planning import MEASUREMENT_LINE, TABLE_NUMBER, disclosure_table, page_plan
 from .ports import DocumentUnavailable, ProviderInterruption
 from .statistics import RunStatistics
 
 
-ENGINE_VERSION = "page-reader-3.12"
+ENGINE_VERSION = "page-reader-3.13"
 PAGE_INSTRUCTIONS = """Fill each requested clause independently from the current PDF page. Read the first image when present. Use its text to check spelling and digits. Copy the applicable printed label, period and attributes. Observe which rows and years a footnote covers. Copy the named entity, boundary, method and qualifiers when stated. Omit unknown fields."""
-MEASUREMENT_INSTRUCTIONS = """Read totals and relevant breakdowns across all printed columns, in print order. table_year_headers lists possible native headings; use the heading actually attached to each row, including earlier and first columns. If annual_rows is present, check those explicit source rows in the current image as well. For a row or series, use the printed row label and put unit, attributes and relation on the item once. measurements lists each printed period's value or explicit missing disclosure. Use overrides only where they apply. Use the preceding_page header only for a visible continuation. Copy the complete printed quantity including about, ~, ≥, range endpoints, multiplier, chemistry and denominator. Keep printed zeros. Skip unexplained blanks, dashes, slash and N/A. A counted Not Disclosed group still has a value. Return explicit numeric roles with code and printed raw_text. A year alone is not a baseline. A target or limit is different when actual results are requested."""
+MEASUREMENT_INSTRUCTIONS = """Read totals and relevant breakdowns across all printed columns, in print order. table_year_headers lists possible native headings; use the heading actually attached to each row, including earlier and first columns. For annual_rows, copy the supplied row_ref with that row. Distinguish repeated labels under separate sites, entities or tables even when the values coincide. Check the printed row context and legend for entity, boundary, method, denominator and actual/target/forecast. Copy only the applicable qualifiers. For a row or series, use the printed row label and put unit, attributes and relation on the item once. measurements lists each printed period's value or explicit missing disclosure. Use overrides only where they apply. Use the preceding_page header only for a visible continuation. Copy the complete printed quantity including about, ~, ≥, range endpoints, multiplier, chemistry and denominator. Keep printed zeros. Skip unexplained blanks, dashes, slash and N/A. A counted Not Disclosed group still has a value. Return explicit numeric roles with code and printed raw_text. A year alone is not a baseline. A target or limit is different when actual results are requested."""
 ASSERTION_INSTRUCTIONS = """Use the relevant complete sentence or bullet as value. If stated, copy short phrases for structure.topic (subject matter), structure.subject (actor or object) and structure.action (what happens). Leave the remaining fields out."""
 RELATION_INSTRUCTIONS = """Return compact JSON with items; omit unrelated items and duplicates. Use match, different for a distinct stated meaning or basis, or uncertain, and give a short printed basis in relation_reason for different or uncertain. Scope_ids apply only to matching scopes. For explicit absence write disclosure.state and verbatim disclosure.statement_raw, with the printed row label and affected period. A numbered note in disclosure_text or referenced_disclosure_notes applies only to the row that visibly cites its number and that row's missing period. A slash or other marker with a printed explanation applies to the marked cell. A notes-only page does not disclose an absence across unrelated metrics. If you find no disclosure, omit the item."""
-MISSING_PERIOD_INSTRUCTIONS = """Read only the listed missing_period_rows on this original page. Find the printed row and copy each requested column, including its period, unit and actual qualifiers. Check the native printed_cells hints against the original page. Where slash_legend is specified, read the requested years directly from the image: copy printed numbers (including zero), report '/' only in a cell marked by that legend, and omit blanks. Return the supplied printed label for the row and only the requested periods."""
+MISSING_PERIOD_INSTRUCTIONS = """Read only the listed missing_period_rows on this original page. Find the printed row and copy each requested column, including its period, unit and actual qualifiers. Check the native printed_cells hints against the original page. For disclosure_notes copy the applicable numbered statement in disclosure for the marked period. Where slash_legend is specified, read the requested years directly from the image: copy printed numbers (including zero), report '/' only in a cell marked by that legend, and omit blanks. Return the supplied row_ref when present, its printed label, and only the requested periods. Include the printed entity, boundary, method, denominator or value role supported by that row, header or legend."""
 LOCATE_INSTRUCTIONS = """The images are numbered PDF pages in the same order as page_indices. Identify all pages likely to have relevant disclosures for any requested topic, including tables and graphs and their continuation. Return a JSON object with page_indices. This highlights pages for detailed reading; do not extract values."""
 LOCATE_SCHEMA = {"type": "object", "required": ["page_indices"], "properties": {
     "page_indices": {"type": "array", "items": {"type": "integer"}}}}
@@ -65,12 +63,10 @@ PERCENT_UNITS = {"percent", "percentage-point"}
 ENERGY_UNITS = {"megajoule", "tonne-coal-equivalent"}
 CARBON_UNITS = {"tonne-co2", "tonne-co2e"}
 WINDOW_MAX_CALLS = 10
-PAGE_SHORTLIST = 8
 DENSE_READ_MIN_TARGETS = 25
 DENSE_READ_MIN_NUMERIC_LINES = 96
-DENSE_READ_MAX_OUTPUT_TOKENS = 6144
-MEASUREMENT_LINE = re.compile(r"^[ \t]*[-−<>≈]?\d[\d,. ]*(?:%|[ \t]*[A-Za-z]{1,4})?[ \t\r]*$", re.M)
-TABLE_NUMBER = re.compile(r"(?<![\w.,])[-−<>≈]?\d[\d,]*(?:\.\d+)?%?(?![\w.,])")
+# Wide JA tables returned 6,013 tokens over 114 printed numeric lines in two reads.
+DENSE_TOKENS_PER_NUMERIC_LINE = 55
 YEAR_COLUMNS = ANNUAL_HEADER
 YEAR_LIST = r"(?:19|20|21)\d{2}"
 YEAR_QUALIFIER = re.compile(rf"\s+in\s+({YEAR_LIST}(?:(?:\s*,\s*|\s+and\s+){YEAR_LIST})*)[.。]?$", re.I)
@@ -119,7 +115,7 @@ def _schema(cards, kinds):
         "attributes": object_shape(attributes),
         "disclosure": disclosure,
     }
-    row = {"clause_key": {"type": "string", "enum": list(cards)}, "label": string, **fields}
+    row = {"clause_key": {"type": "string", "enum": list(cards)}, "label": string, "row_ref": string, **fields}
     if "quantitative" in kinds:
         quantitative = {"unit": string, "value_role": object_shape({
             "code": {"type": "string", "enum": list(MEASURE_ROLES)}, "raw_text": string,
@@ -131,94 +127,35 @@ def _schema(cards, kinds):
         required=("items",))
 
 
-def _page_score(text, intent):
-    if not text.strip():
-        return 0
-    normalized = fold(text)
-    phrases = tuple(dict.fromkeys([*intent["exact_terms"], *intent["positive_terms"]]))
-    score = sum(3 if term in intent["exact_terms"] else 1 for term in phrases
-                if not term.startswith("re:") and fold(term) in normalized)
-    return score or lexical_score(phrases, text)
-
-
-def _disclosure_table(text):
-    if len(MEASUREMENT_LINE.findall(text)) >= 6:
-        return True
-    counts = [len(TABLE_NUMBER.findall(line)) for line in text.splitlines()]
-    return sum(count >= 2 for count in counts) >= 3 and sum(counts) >= 12
-
-
 def _preceding_header(page_text, page_index):
     """Find an adjacent header to show with a possible continuation."""
     current = page_text[page_index]
     previous = page_text.get(page_index - 1, "")
-    if not previous or YEAR_COLUMNS.search(current) or not _disclosure_table(current):
+    if not previous or YEAR_COLUMNS.search(current) or not disclosure_table(current):
         return None
     return next((line.strip() for line in previous.splitlines()[:24] if YEAR_COLUMNS.search(line)), None)
-
-
-def page_plan(pages, clauses, page_limit, hint_pages=()):
-    """Order useful pages by a cheap text scan and retain a route for scanned pages."""
-    by_index = {page.page_index: page.text for page in pages}
-    jobs = defaultdict(list)
-    unreadable = {index for index, text in by_index.items() if len(text.strip()) < 80}
-    table_pages = {index for index, text in by_index.items() if len(MEASUREMENT_LINE.findall(text)) >= 6}
-    intents = {key: compile_search_plan(clause)["page"] for key, clause in clauses.items()}
-    scores = {key: {index: _page_score(text, intent) for index, text in by_index.items()}
-              for key, intent in intents.items()}
-    literal_targets = {key: clause for key, clause in clauses.items() if clause.reading.vocabulary.get("annual_read_labels")}
-    if literal_targets:
-        for index, text in by_index.items():
-            headings = annual_headers(text)
-            if len(headings) == 1:
-                for matched in declared_annual_rows(text, headings[0], literal_targets):
-                    scores[matched["clause_key"]][index] += 8
-    clause_hits = {index: sum(bool(scored[index]) for scored in scores.values()) for index in by_index}
-    rank = {index: sum(scored[index] for scored in scores.values()) + 2 * (index in table_pages)
-            for index in by_index}
-    limited = []
-    for key, scored in scores.items():
-        def priority(index):
-            return (-scored[index], index not in hint_pages, index not in table_pages, -clause_hits[index], index)
-
-        matches = sorted((index for index in by_index if scored[index]), key=priority)
-        focus = set(matches[:PAGE_SHORTLIST]) | {index for index in matches if scored[index] >= 3 and index in table_pages}
-        adjacent = {neighbor for index in matches[:3] for neighbor in (index - 1, index + 1) if neighbor in by_index}
-        if not focus:
-            focus = set(sorted(by_index, key=lambda index: (index not in table_pages, -rank[index], index))[:PAGE_SHORTLIST])
-        eligible = focus | adjacent | unreadable | set(hint_pages)
-        order = sorted(eligible, key=priority)
-        if len(order) > page_limit:
-            limited.append(key)
-        for index in order[:page_limit]:
-            jobs[index].append(key)
-    shared_tables = [index for index in jobs if _disclosure_table(by_index[index])]
-    for key, scored in scores.items():
-        room = page_limit - sum(key in targets for targets in jobs.values())
-        extra = (index for index in shared_tables if scored[index] > 0 and key not in jobs[index])
-        for index in sorted(extra, key=lambda index: (-scored[index], -rank[index], index))[:room]:
-            jobs[index].append(key)
-    ordered = sorted(jobs, key=lambda index: (index not in hint_pages, index not in table_pages, -rank[index], index))
-    return [[index, jobs[index]] for index in ordered], limited
 
 
 def _reading_groups(jobs, page_text, max_output_tokens):
     """Split exceptionally dense annual tables before a predictable output cut-off."""
     for index, keys in jobs:
         text = page_text[index]
-        if (max_output_tokens <= DENSE_READ_MAX_OUTPUT_TOKENS and len(keys) >= DENSE_READ_MIN_TARGETS
-                and YEAR_COLUMNS.search(text) and len(MEASUREMENT_LINE.findall(text)) >= DENSE_READ_MIN_NUMERIC_LINES):
-            middle = len(keys) // 2
-            yield [index, keys[:middle]]
-            yield [index, keys[middle:]]
-        else:
-            yield [index, keys]
+        numeric_lines = len(MEASUREMENT_LINE.findall(text))
+        groups = 1
+        if len(keys) >= DENSE_READ_MIN_TARGETS and numeric_lines >= DENSE_READ_MIN_NUMERIC_LINES and YEAR_COLUMNS.search(text):
+            estimated_tokens = numeric_lines * DENSE_TOKENS_PER_NUMERIC_LINE
+            groups = min(len(keys), (estimated_tokens + max_output_tokens - 1) // max_output_tokens)
+        for group in range(groups):
+            start = group * len(keys) // groups
+            stop = (group + 1) * len(keys) // groups
+            yield [index, keys[start:stop]]
 
 
 def _reading_fields(clause):
     names = set(clause.purposes.enrichment.identity_axes)
     names.update(clause.purposes.target_scope.discriminating_axes)
-    names.add("entity_aggregation_role")
+    names.update(("entity_aggregation_role", "reporting_entity", "reporting_boundary", "measurement_method",
+                  "denominator", "value_role"))
     return {name: definition for name, definition in clause.attributes.items()
             if name in names and name != "reporting_period"}
 
@@ -260,7 +197,7 @@ def _slash_legend(page_text):
                  if ABSENCE_TEXT["not_available"].search(match[0])), None)
 
 
-def _missing_slash_rows(items, page_text, quantitative_keys):
+def _missing_slash_rows(items, page_text, quantitative_keys, annual_page=None):
     """Ask vision to associate printed markers with rows and year columns."""
     legend = _slash_legend(page_text)
     if not legend or not SLASH_CELLS.search(page_text):
@@ -274,17 +211,35 @@ def _missing_slash_rows(items, page_text, quantitative_keys):
         label = _text(item, "label")
         if not label or not (key := quote_key(label)) or key not in page_key:
             continue
-        series = item.get("measurements")
-        for cell in series if isinstance(series, list) else [item]:
-            if (isinstance(cell, dict) and cell.get("relation", item.get("relation")) == "match"
-                    and (period := _text(cell, "period")) in years):
-                seen[(item["clause_key"], label)][period] = _text(cell, "value")
+        for cell in item_columns(item):
+            if cell.get("relation") != "match" or (period := _text(cell, "period")) not in years:
+                continue
+            attrs = cell.get("attributes") if isinstance(cell.get("attributes"), dict) else {}
+            entity = tuple((k, val) for k in ("reporting_entity", "reporting_boundary")
+                           if (val := _text(attrs, k)) and quote_key(val) in page_key)
+            seen[(item["clause_key"], label, _text(cell, "row_ref"), entity)][period] = _text(cell, "value")
     rows = []
-    for (key, label), observed in seen.items():
+    for (key, label, ref, entity), observed in seen.items():
         periods = [year for year in years if year not in observed]
         if periods and any(value and parse_number(value) is not None for value in observed.values()):
-            rows.append({"clause_key": key, "label": label, "periods": periods,
-                         "printed_cells": {}, "slash_legend": legend})
+            target = {"clause_key": key, "label": label, "periods": periods,
+                      "printed_cells": {}, "slash_legend": legend}
+            if annual_page:
+                bindings = [r for r in annual_page.rows(label) if r.get("evidence")
+                            and (not ref or r["row_ref"] == ref)
+                            and all(same_printed(r["printed_cells"].get(y), val) for y, val in observed.items() if val)]
+                if len(bindings) == 1:
+                    row = bindings[0]
+                    periods = [y for y in periods if row["printed_cells"].get(y) in {"/", "／"}]
+                    if not periods:
+                        continue
+                    target.update(periods=periods, row_ref=row["row_ref"],
+                                  printed_cells={y:row["printed_cells"][y] for y in periods})
+            if ref:
+                target["row_ref"] = ref
+            if entity:
+                target["reported_context"] = dict(entity)
+            rows.append(target)
     return rows
 
 
@@ -301,7 +256,7 @@ def _related_disclosure_notes(page_text, index):
     return notes
 
 
-def _disclosure(item, page_index, quantitative, page_text, referenced_notes=()):
+def _disclosure(item, page_index, quantitative, page_text, referenced_notes=(), annual_page=None):
     raw = _text(item, "value")
     if quantitative and raw and raw.casefold() in ABSENCE_TEXT:
         raw = None  # Model status codes are not printed disclosures.
@@ -328,19 +283,33 @@ def _disclosure(item, page_index, quantitative, page_text, referenced_notes=()):
     notes = referenced_notes or [(number, note, page_index) for number, note in numbered_notes(page_text)]
     matching_notes = [(number, note, source_page) for number, note, source_page in notes
                       if quotation and quotation in quote_key(note)]
+    anchor = {}
     if matching_notes:
-        applicable = [source_page for number, note, source_page in matching_notes
-                      if applicable_numbered_note(label, period, page_text, note, number)]
+        applicable = [(source_page, row) for number, note, source_page in matching_notes
+                      if (row := numbered_note_row(label, period, page_text, note, number, item.get("row_ref"), annual_page))]
         if len(applicable) != 1:
             return None
-        page_index = applicable[0]
+        note_page, row = applicable[0]
+        anchor = dict(source_row_id=row["row_ref"], source_row_page_index=page_index, source_column_id=period)
+        page_index = note_page
     elif page_text and any(character.isalpha() for character in page_text):
         if not quotation or quotation not in quote_key(page_text):
             return None
-    if raw in {"/", "／"} and (not label or not period or quote_key(label) not in quote_key(page_text)):
-        return None
+    if raw in {"/", "／"}:
+        if not label or not period:
+            return None
+        known = (annual_page.rows(label) if annual_page else [])
+        if row_ref := item.get("row_ref"):
+            known = [r for r in known if r["row_ref"] == row_ref]
+        if not known and quote_key(label) not in quote_key(page_text):
+            return None
+        if len(known) == 1 and period in known[0]["printed_cells"]:
+            row = known[0]
+            if row["printed_cells"][period] not in {"/", "／"}:
+                return None
+            anchor = dict(source_row_id=row["row_ref"], source_row_page_index=page_index, source_column_id=period)
     return DisclosureObservation(state=state, statement_raw=stated, page_index=page_index,
-        period_raw=period, source_row_label=label)
+        period_raw=period, source_row_label=label, **anchor)
 
 
 def _period_repair_items(items, missing, page_text):
@@ -364,20 +333,40 @@ def _period_repair_items(items, missing, page_text):
             if not isinstance(cell, dict):
                 continue
             period, value = _text(cell, "period"), _text(cell, "value")
-            if not period or not value:
+            if not period:
                 continue
+            attrs = {}
+            for obj in (item, cell):
+                if isinstance(obj.get("attributes"), dict):
+                    attrs.update(obj["attributes"])
+            eligible = []
             for row in rows:
-                if period not in row["periods"]:
+                scope = row.get("reported_context", {})
+                explicit_scope = scope and all(attrs.get(k) == wording for k, wording in scope.items())
+                if row.get("requires_ref") and not item.get("row_ref") and not explicit_scope:
                     continue
-                if row.get("slash_legend"):
+                if period not in row["periods"] or (item.get("row_ref") and item["row_ref"] != row.get("row_ref")):
+                    continue
+                if note := row.get("disclosure_notes", {}).get(period):
+                    disclosure = cell.get("disclosure")
+                    statement = _text(disclosure, "statement_raw") if isinstance(disclosure, dict) else None
+                    if (not statement or quote_key(statement) not in quote_key(note)
+                            or (value and not EMPTY_PRINTED.fullmatch(value))):
+                        continue
+                elif row.get("slash_legend"):
+                    if period in row["printed_cells"] and value != row["printed_cells"][period]:
+                        continue
+                    if len(rows) > 1 and scope and not explicit_scope:
+                        continue
                     if value not in {"/", "／"} and parse_number(value) not in page_literals:
                         continue
-                else:
-                    expected = parse_number(row["printed_cells"][period])
-                    if expected is None or parse_number(value) != expected:
-                        break
-                readings.append(cell)
-                break
+                elif not same_printed(row["printed_cells"].get(period), value):
+                    continue
+                eligible.append(row)
+            if len(eligible) == 1:
+                target = eligible[0]
+                bound = {"row_ref": target["row_ref"]} if target.get("row_ref") else {}
+                readings.append({**cell, **bound})
         if readings:
             yield {**item, "label": rows[0]["label"], "measurements": readings}
 
@@ -450,7 +439,39 @@ def _unit_scope_difference(printed_unit, canonical_unit, target_dimension=None):
     return ScopeDifference(axis="unit_dimension", reported=actual[0], expected=expected[0], raw_text=printed_unit)
 
 
-def _fact(document, clause, page_index, item, visual, page_text=""):
+def _bound_attributes(item, clause, row, page_text):
+    attributes = item.get("attributes")
+    attributes = dict(attributes) if isinstance(attributes, dict) else {}
+    printed = row.get("reported_context", {}) if row else {}
+    for name, wording in printed.items():
+        if not _text(attributes, name):
+            attributes[name] = wording
+    if not (boundary := printed.get("reporting_boundary")):
+        return attributes
+    # A named Boundary column can establish an entity type when it explicitly says
+    # group, subsidiary or site. Otherwise copying the same phrase duplicates scope.
+    if role := _text(attributes, "entity_aggregation_role"):
+        definition = clause.attributes.get("entity_aggregation_role")
+        terms = definition.context_terms if definition else []
+        if (quote_key(role) in quote_key(boundary) and terms
+                and not any(quote_key(word) in quote_key(boundary) for word in terms)):
+            attributes.pop("entity_aggregation_role")
+    if method := _text(attributes, "measurement_method"):
+        if quote_key(method) in quote_key(boundary) and quote_key(method) not in quote_key(row["label"]):
+            method_note = any(quote_key(method) in quote_key(line)
+                and re.search(r"\b(method|calculated|computed|using)\b|方法|核算|计算", line, re.I)
+                for line in page_text.splitlines())
+            if not method_note:
+                attributes.pop("measurement_method")
+    if entity := _text(attributes, "reporting_entity"):
+        lines = [line.strip() for line in page_text.splitlines() if quote_key(entity) in quote_key(line)]
+        if lines and all(re.fullmatch(r".*(?:report|报告|報告)\s*[|｜·–-]\s*(?:19|20)\d{2}", line, re.I)
+                         for line in lines):
+            attributes.pop("reporting_entity")
+    return attributes
+
+
+def _fact(document, clause, page_index, item, visual, page_text="", source_row=None):
     raw = _text(item, "value")
     quantitative = clause.data_kind == "quantitative"
     if not raw or (quantitative and (EMPTY_CELL.fullmatch(raw) or _absence_state(raw) or raw.casefold() in ABSENCE_TEXT)):
@@ -461,6 +482,16 @@ def _fact(document, clause, page_index, item, visual, page_text=""):
     role = "value" if quantitative else "statement"
     location = EvidenceLocation(object_id=f"pdf-page-{page_index + 1}", object_type="pdf_page",
         page_index=page_index, excerpt=raw, role=role)
+
+    evidence = [location]
+    row_ref = None
+    if source_row and same_printed(source_row["printed_cells"].get(period), raw):
+        row_ref = source_row["row_ref"]
+        cell = source_row.get("evidence", {}).get(period)
+        if cell:
+            evidence = [location, *(EvidenceLocation(**entry, source_snapshot=document.snapshot_id) for entry in cell)]
+        else:
+            evidence = [location.model_copy(update={"row_id": row_ref, "column_id": period})]
 
     def field(text, value):
         # Page provenance describes the source of the transcription, not its verification status.
@@ -473,8 +504,8 @@ def _fact(document, clause, page_index, item, visual, page_text=""):
     parsed_period = parse_period(period)
     if period:
         axes["reporting_period"] = field(period, period_payload(parsed_period) if parsed_period else period)
-    attributes = item.get("attributes")
-    if isinstance(attributes, dict):
+    attributes = _bound_attributes(item, clause, source_row if row_ref else None, page_text)
+    if attributes:
         for name, attribute in _reading_fields(clause).items():
             text = _text(attributes, name)
             if text:
@@ -484,7 +515,17 @@ def _fact(document, clause, page_index, item, visual, page_text=""):
                 category = attribute.classify({"state": "stated", "value": text, "raw_text": text})
                 if category and category.state == "recognized":
                     recognized[name] = category.code
-                target[name] = field(text, recognized.get(name, text))
+                reported = field(text, recognized.get(name, text))
+                if row_ref and (source := source_row.get("context_evidence", {}).get(name)):
+                    if quote_key(text) == quote_key(source["excerpt"]):
+                        reported = reported.model_copy(update={"evidence": [
+                            EvidenceLocation(**source, source_snapshot=document.snapshot_id)]})
+                target[name] = reported
+    scoped_fields, unconfirmed = printed_scope_axes(clause, label, attributes)
+    for name, (words, code) in scoped_fields.items():
+        target = axes if clause.attributes[name].source == "identity" and name in ReportedContext.model_fields else dimensions
+        target[name] = field(words, code)
+        recognized[name] = code
     combined_scope = reported_combined_ghg_scope(clause, label)
     if combined_scope:
         dimensions["ghg_scope"] = field(label, combined_scope)
@@ -525,11 +566,14 @@ def _fact(document, clause, page_index, item, visual, page_text=""):
         fields = {name: _text(structure, name) for name in QualitativeStructure.model_fields} if isinstance(structure, dict) else {}
         value = QualitativePayload(statement_raw=raw,
             structure=QualitativeStructure(**fields) if any(fields.values()) else None)
-    anchor = digest([document.source_sha256 or document.document_id, page_index, label, period, unit, raw])
+    source_parts = [document.source_sha256 or document.document_id, page_index, label, period, unit, raw]
+    if row_ref:
+        source_parts.append(row_ref)
+    anchor = digest(source_parts)
     fact = SourceFact(schema_version="source-fact-2.1", source_fact_id=anchor, source_anchor_id=anchor,
         document_id=document.document_id, ir_run_id=document.ir_run_id, ir_revision=document.ir_revision,
         interpretation_id=anchor, report_resource=document.report_resource, value=value,
-        source_row_label=label, identity=identity, evidence=[location], quality="grounded",
+        source_row_label=label, identity=identity, evidence=evidence, quality="grounded",
         flags=["visual_transcription" if visual else "text_transcription"])
     interpretation = digest(fact.model_dump(mode="json", exclude={"source_fact_id", "interpretation_id"}))
     fact = fact.model_copy(update={"source_fact_id": interpretation, "interpretation_id": interpretation})
@@ -555,6 +599,8 @@ def _fact(document, clause, page_index, item, visual, page_text=""):
         reason = f"Reported scope differs: {details}" + (f". {reason}" if reason else "")
     elif label_conflict:
         relation, reason = "different", label_conflict
+    elif unconfirmed and relation == "match":
+        relation, reason = "uncertain", "Printed scope not established for " + ", ".join(unconfirmed)
     elif method_specific and relation == "match" and not {"ghg_scope", "measurement_method"} <= recognized.keys():
         relation, reason = "uncertain", "The row does not independently identify both emission scope and calculation method"
     elif relation in (None, "uncertain") and matches_reported_statement(clause, raw):
@@ -705,7 +751,8 @@ class ExtractionBackbone:
                     checkpoint(located=offset + len(group))
                     if remaining() > 0 and window_used():
                         yield_window()
-            jobs, limited = page_plan(catalog, clauses, budget.max_objects_per_clause, hint_pages)
+            jobs, limited = page_plan(catalog, clauses, budget.max_objects_per_clause, hint_pages,
+                record=lambda key, plan: self.artifacts.write(run_id, f"diagnostics/page-plan/{key}.json", plan))
             groups = list(_reading_groups(jobs, page_text, budget.max_output_tokens))
             checkpoint(jobs=groups, limited=limited, position=0)
         jobs = state["jobs"]
@@ -715,7 +762,7 @@ class ExtractionBackbone:
         visual = getattr(self.model, "accepts_images", False)
 
         def record_disclosure(key, row, index, notes):
-            disclosure = _disclosure(row, index, clauses[key].data_kind == "quantitative", page_text[index], notes)
+            disclosure = _disclosure(row, index, clauses[key].data_kind == "quantitative", page_text[index], notes, annual_page)
             if disclosure is not None:
                 observations = state.setdefault("disclosure_observations", {}).setdefault(key, [])
                 body = disclosure.model_dump(mode="json", exclude_none=True)
@@ -729,25 +776,12 @@ class ExtractionBackbone:
                 key = item.get("clause_key")
                 if key not in keys:
                     continue
-                series = item.get("measurements")
-                if isinstance(series, list):
+                if isinstance(item.get("measurements"), list):
                     record_disclosure(key, item, index, notes)
-                    base = {name: value for name, value in item.items() if name not in {"value", "disclosure"}}
-                    columns = series
-                else:
-                    base, columns = item, [{}]
-                for column in columns:
-                    if not isinstance(column, dict):
-                        continue
-                    row = {**base, **column}
-                    if "relation" in column and "relation_reason" not in column:
-                        row.pop("relation_reason", None)
-                    shared = item.get("attributes")
-                    override = column.get("attributes")
-                    if isinstance(shared, dict) and isinstance(override, dict):
-                        row["attributes"] = {**shared, **override}
+                for row in item_columns(item):
                     record_disclosure(key, row, index, notes)
-                    output = _fact(document, clauses[key], index, row, visual, page_text[index])
+                    source_row = annual_page.match(row, literal_rows) if annual_page and clauses[key].data_kind == "quantitative" else None
+                    output = _fact(document, clauses[key], index, row, visual, page_text[index], source_row)
                     if not output:
                         continue
                     fact, mapping = output
@@ -760,6 +794,7 @@ class ExtractionBackbone:
                 raise PipelineCancelled()
             index, keys = jobs[position]
             failure = None
+            annual_page, literal_rows = None, []
             notes = _related_disclosure_notes(page_text, index)
             try:
                 image = (self.documents.image(asset, index),) if visual else ()
@@ -778,7 +813,7 @@ class ExtractionBackbone:
                 year_headers = annual_headers(page_text[index]) if "quantitative" in kinds else []
                 if header:
                     context["preceding_page"] = {"page_index": index - 1, "column_header": header}
-                    year_headers = annual_headers(header)
+                    # The preceding header is visual context until a continuation is physically linked.
                     if visual:
                         try:
                             image += (self.documents.image(asset, index - 1, thumbnail=True),)
@@ -786,10 +821,18 @@ class ExtractionBackbone:
                             pass  # The active page and the saved header are already available.
                 if year_headers:
                     context["table_year_headers"] = year_headers
-                literal_rows = declared_annual_rows(page_text[index], year_headers[0],
-                    {key: clauses[key] for key in keys if page_cards[key]["data_kind"] == "quantitative"}) if len(year_headers) == 1 else []
+                quantitative_keys = {key for key, card in page_cards.items() if card["data_kind"] == "quantitative"}
+                if quantitative_keys:
+                    frames = []
+                    if request.ir_run_id and index in ((document.search_scope or {}).get("available_pages") or ()):
+                        try:
+                            frames = self.documents.page_tables(document.ir_run_id, index, document.snapshot_id)
+                        except DocumentUnavailable:
+                            pass  # The original page is already available.
+                    annual_page = AnnualPage(page_text[index], frames, index)
+                    literal_rows = annual_page.declared({key: clauses[key] for key in keys if key in quantitative_keys})
                 if literal_rows:
-                    context["annual_rows"] = literal_rows
+                    context["annual_rows"] = [reading_hint(row) for row in literal_rows]
                 missing = state.get("missing_period_rows", [])
                 if not missing:
                     answer = call(self.model, [index], _reading_instructions(kinds), context, _schema(page_cards, kinds), "reading", image)
@@ -797,11 +840,10 @@ class ExtractionBackbone:
                         raise ValueError("Extraction model did not return an items array")
                     record_rows(answer["items"], keys, index, notes)
                     if calls < budget.max_model_calls and remaining() > 0:
-                        quantitative_keys = {key for key, card in page_cards.items() if card["data_kind"] == "quantitative"}
-                        if len(year_headers) == 1:
-                            missing = missing_annual_periods(answer["items"], page_text[index], year_headers[0], quantitative_keys, literal_rows)
+                        if annual_page:
+                            missing = missing_annual_periods(answer["items"], annual_page, quantitative_keys, literal_rows, notes)
                         if visual:
-                            missing += _missing_slash_rows(answer["items"], page_text[index], quantitative_keys)
+                            missing += _missing_slash_rows(answer["items"], page_text[index], quantitative_keys, annual_page)
                         missing = missing[:16]
                 if missing:
                     # Persist both completed work and this narrow read before a window yield or provider stop.

@@ -17,7 +17,7 @@ from .adapters.model_credentials import ModelCredentialStore, configured_provide
 from .engine import ENGINE_VERSION
 from .result_store import ResultStore
 from esg_contracts.sessions import NativeRun
-from esg_contracts.results import FactPage, ResultOverview, OrganizedPage, CandidateRejection
+from esg_contracts.results import FactPage, ResultOverview, OrganizedPage, CandidateRejection, ClausePagePlan
 from esg_contracts.facts import SourceFact
 from typing import Literal
 from contextlib import asynccontextmanager
@@ -490,6 +490,16 @@ def create_app(resource_factory=resources):
             table = build_organized_dataset(run_id,DocumentReference.model_validate(state["document"]),
                 {clause_key:ClauseContract.model_validate(clauses[clause_key])},page["facts"],page["clause_mappings"]).tables[0]
         return {**page,"table":table,"coverage":[],**result.facets(clause_key=clause_key)}
+
+    @app.get("/api/runs/{run_id}/page-plan/{clause_key}", response_model=ClausePagePlan)
+    def clause_page_plan(run_id: str, clause_key: str):
+        _, store, artifacts, _ = resource_factory()
+        if clause_key not in store.get(run_id)["targets"]["clauses"]:
+            raise HTTPException(404, "Clause was not selected in this extraction")
+        try:
+            return artifacts.read(run_id, f"diagnostics/page-plan/{clause_key}.json")
+        except FileNotFoundError:
+            raise HTTPException(404, "No recorded page plan for this clause") from None
 
     @app.get("/api/runs/{run_id}/candidates", response_model=list[CandidateRejection])
     def candidates(run_id: str):

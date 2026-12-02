@@ -35,7 +35,7 @@ from esg_contracts.facts import (
 from esg_data.organization import OrganizedDataset, OrganizationSpec
 from esg_contracts.evidence import DocumentReference, EvidenceStructure, ObjectSearchPage
 from esg_data.periods import ReportedPeriod
-from esg_contracts.results import FactCollection, FactBundle, CandidateRejection, FactPage, ResultOverview, OrganizedPage
+from esg_contracts.results import ClausePagePlan, FactCollection, FactBundle, CandidateRejection, FactPage, ResultOverview, OrganizedPage
 from esg_contracts.operations import TaskObservation
 from esg_contracts.sessions import (
     ExtractionBatch, ExtractionBatchRequest, ExtractionBatchSummary,
@@ -44,6 +44,7 @@ from esg_contracts.sessions import (
 from esg_contracts.model_providers import ModelProviders, ModelSelection
 
 MODELS = {
+    "ClausePagePlan": ClausePagePlan,
     "FactPage": FactPage, "ResultOverview":ResultOverview, "OrganizedPage":OrganizedPage,
     "ReportedPeriod": ReportedPeriod,
     "EvidenceStructure": EvidenceStructure,

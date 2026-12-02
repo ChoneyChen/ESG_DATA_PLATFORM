@@ -140,3 +140,33 @@ def test_newline_separates_figure_labels_from_printed_quantities():
     assert row.cells[0].candidate_kind=='measurement'
     assert row.cells[0].raw_text=='4.477' and row.unit_raw=='百萬立方米'
     assert row.unit_sources[0].text==source.text
+
+
+@pytest.mark.parametrize("label,raw,unit,attributes,relation,scope", [
+    ("Total water consumption in areas at water risk (incl. areas of high-water stress)",
+     "1,391,169", "cubic meters", {}, "match", "risk_area"),
+    ("Total water consumption", "5,072,354", "cubic meters", {}, "uncertain", None),
+    ("Total water consumption", "32", "m³", {"water_risk_scope": "缺水地区", "water_risk_class": "当地分级C"},
+     "match", "risk_area"),
+    ("Water consumed across all locations", "500", "m³", {}, "different", "all_areas"),
+    ("Water consumption in water stress areas", "58", "%", {}, "different", "risk_area"),
+    ("Water withdrawal in areas of extremely high baseline water stress", "13.91", "million m³", {},
+     "different", "risk_area"),
+    ("Number of facilities in water-stressed areas", "6", "sites", {}, "different", "risk_area"),
+    ("Drainage at places of high baseline water stress", "0", "m³", {}, "different", "risk_area"),
+])
+def test_water_risk_volume_is_bound_to_the_printed_scope(documents, repository, label, raw, unit,
+                                                         attributes, relation, scope):
+    from esg_extraction.pipeline.engine import _fact
+
+    clause = repository.get("E3-4_02")
+    fact, link = _fact(documents.document("ir-example"), clause, 0, {
+        "label": label, "value": raw, "unit": unit, "attributes": attributes, "period": "2024",
+        "relation": "match", "scope_ids": [clause.output_scopes[0].scope_id],
+    }, True)
+    assert fact.value.value_raw == raw and link.match == relation
+    assert bool(link.scope_ids) == (relation == "match")
+    field = fact.identity.dimensions.get("water_risk_scope")
+    assert (field.value if field else None) == scope
+    if "water_risk_class" in attributes:
+        assert fact.identity.dimensions["water_risk_class"].raw_text == attributes["water_risk_class"]

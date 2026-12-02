@@ -3,7 +3,8 @@ from collections import Counter, defaultdict
 from esg_data.hashing import digest
 from esg_data.periods import period_label
 from .products_contracts import DatasetRequest, DatasetPreview, DatasetDecision, Observation, ObservationPage
-from .projection import period_coordinate, period_facet
+from .projection import dated_period, period_coordinate, period_facet
+from .comparison import issuer_relation, known_coordinates, measurement_unit
 
 
 def compile_preview(request: DatasetRequest, source):
@@ -78,14 +79,18 @@ def publish_dataset(bridge, request, actor):
 def validate_restatement(new: Observation, old: Observation):
     if new.observation_id == old.observation_id or not new.clause_digest or new.clause_digest != old.clause_digest:
         raise ValueError("A restatement must refer to distinct observations of the same frozen definition")
-    if new.period.kind == "unknown" or old.period.kind == "unknown" or period_coordinate(new.period) != period_coordinate(old.period):
+    if not dated_period(new.period) or not dated_period(old.period) or period_coordinate(new.period) != period_coordinate(old.period):
         raise ValueError("A restatement must identify the same known measurement period")
-    new_identity, old_identity = new.identity.model_dump(), old.identity.model_dump()
-    for identity in (new_identity, old_identity):
-        identity.update(identity.pop("dimensions"))
-    for axis in set(new_identity) & set(old_identity) - {"reporting_period", "value_role"}:
-        a, b = new_identity[axis], old_identity[axis]
-        if a["state"] in {"stated", "inherited"} and b["state"] in {"stated", "inherited"} and a["value"] != b["value"]:
+    if issuer_relation(new, old) != "same":
+        raise ValueError("An explicit restatement requires the same identified issuer")
+    if new.value.kind != old.value.kind or (new.value.kind == "quantitative" and
+            (not measurement_unit(new) or measurement_unit(new) != measurement_unit(old))):
+        raise ValueError("An explicit restatement requires compatible measurement units")
+    a, b = known_coordinates(new), known_coordinates(old)
+    for axis in sorted((a.keys() & b.keys()) - {"reporting_period"}):
+        if axis == "value_role" and {str(a[axis]), str(b[axis])} <= {"restated", "actual"}:
+            continue
+        if a[axis] != b[axis]:
             raise ValueError("Conflicting known identity cannot be a replacement: " + axis)
 
 

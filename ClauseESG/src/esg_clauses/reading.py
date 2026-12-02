@@ -121,6 +121,29 @@ def reported_ghg_axes(clause, label, attributes):
     return axes
 
 
+def printed_scope_axes(clause, label, attributes):
+    """Resolve a declared measurement or boundary using that row's printed words."""
+    reported, unconfirmed = {}, []
+    for axis, attribute in clause.attributes.items():
+        terms = attribute.printed_scope_vocabulary
+        if not terms:
+            continue
+        verified = None
+        for words in (label, attributes.get(axis)):
+            if not isinstance(words, str) or not words.strip():
+                continue
+            codes = [code for code, name in terms.items() if _match(_vocab(clause.reading, name), words)]
+            if codes:
+                if len(codes) == 1:
+                    verified = (words, codes[0])
+                break
+        if verified:
+            reported[axis] = verified
+        elif axis in clause.value.fixed_axes:
+            unconfirmed.append(axis)
+    return reported, unconfirmed
+
+
 def reported_label_conflict(clause, label, *, unit_dimension):
     """Recognize only contradictions declared by a clause, keeping the disclosure."""
     if not label:

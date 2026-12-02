@@ -14,7 +14,7 @@ from .products_contracts import Observation, ObservationPage, ObservationSource
 from .projection import period_facet
 
 # A single column declaration drives CSV metadata and Arrow types.
-RESEARCH_VERSION = "capture-research-1.2"
+RESEARCH_VERSION = "capture-research-1.3"
 TABLES = {
     "facts": [("observation_id","string"),("source_fact_id","string"),("occurrence_id","string"),("source_id","string"),
         ("kind","string"),("source_row_label","string"),("value_raw","string"),("statement_raw","string"),
@@ -40,8 +40,11 @@ TABLES = {
     "qualitative": [("observation_id","string"),("topic","string"),("subject","string"),("action","string")],
     "coverage": [("source_id","string"),("projection_id","string"),("export_id","string"),
         ("clause_key","string"),("clause_digest","string"),("coverage_state","string"),("fact_count","int32"),
-        ("candidate_objects","int32"),("inspected_objects","int32"),("disclosure_state","string"),
-        ("statement_raw","string"),("page_index","int32"),("period","string"),("period_raw","string"),("source_row_label","string")],
+        ("candidate_objects","int32"),("inspected_objects","int32"),("record_kind","string"),
+        ("execution_state","string"),("reading_completion","string"),("reasons","string_list"),
+        ("required_scopes","string_list"),("covered_scopes","string_list"),("disclosure_state","string"),
+        ("statement_raw","string"),("page_index","int32"),("period","string"),("period_raw","string"),("source_row_label","string"),
+        ("source_row_page_index","int32"),("source_row_id","string"),("source_column_id","string")],
 }
 
 
@@ -56,7 +59,7 @@ def contract():
         "facts":"Printed values and statements with their original structured fields. quantitative and qualitative join by observation_id.",
         "quantitative":"One row per quantitative observation. Value role and comparator are independent. Exact literal parsing may recover a previously unparsed measurement without changing facts. Decimal fields in this table use unit_id after exact scaling.",
         "qualitative":"One row per qualitative observation. Topic, subject and action are the components captured during reading and may be absent.",
-        "coverage":"Internal projection exports include frozen clause coverage without a period filter, plus explicitly reported disclosure markers matching the filters. Dataset exports include only markers with a selected observation from the same single-source projection, clause and period. Page indexes are zero-based. Coverage state and explicit disclosure state describe separate observations.",
+        "coverage":"Unfiltered internal projection exports contain one clause_summary per frozen target, including targets without a coverage record. Count distinct projection_id, clause_key and clause_digest on these rows for the denominator. reading_completion describes planned reading independently of coverage_state and fact_count. candidate_objects counts planned objects and may exclude pages beyond the budget. List columns preserve frozen arrays (CSV JSON, Parquet list); null means unrecorded. disclosure rows are explicitly reported markers matching the filters. Dataset exports include only markers with a selected observation from the same single-source projection, clause and period. Page indexes are zero-based. Coverage state and explicit disclosure state describe separate observations.",
         "properties":"One scalar leaf per RFC6901 value_path. Empty containers retain explicit type.",
         "evidence":"One location per container/field_key/evidence_index. Coordinates are a separate child table.",
         "decimal":"CSV preserves exact decimal strings. Parquet uses an exact column decimal128/256 schema recorded in the manifest; incompatible precision fails explicitly without rounding.",
@@ -170,24 +173,38 @@ def tables(observations, *, coverage=(), period=None, max_observations=100000, m
             "comparison_eligible":row.comparison.eligible})
         check_rows()
     for record in coverage:
-        clause=ClauseCoverage.model_validate(record["coverage"])
+        raw = record["coverage"]
+        clause = ClauseCoverage.model_validate(raw) if raw is not None else None
         allowed_periods=record.get("allowed_periods")
         member_scoped=allowed_periods is not None
         allowed={period_facet(value) for value in allowed_periods or ()}
         rows=[]
         if not member_scoped and not period:
-            rows.append({"coverage_state":clause.state,"fact_count":clause.fact_count,
-                         "candidate_objects":clause.candidate_objects,"inspected_objects":clause.inspected_objects})
-        for item in clause.disclosure_observations:
+            summary = {"record_kind": "clause_summary", "execution_state": record.get("execution_state"),
+                       "reading_completion": "unknown"}
+            if clause:
+                summary.update(coverage_state=clause.state)
+                for key in ("fact_count", "candidate_objects", "inspected_objects", "reasons", "required_scopes", "covered_scopes"):
+                    summary[key] = raw.get(key)
+                if (clause.state in {"failed", "cancelled", "not_covered"} or clause.reasons
+                    or clause.inspected_objects < clause.candidate_objects or (clause.search and (clause.search.truncated or clause.search.error))):
+                    summary["reading_completion"] = "incomplete"
+                elif "reasons" in raw and clause.state in {"covered", "not_found", "unconfirmed"}:
+                    summary["reading_completion"] = "complete"
+            rows.append(summary)
+        for item in clause.disclosure_observations if clause else ():
             facet=period_facet(item.period_raw)
             if (period and period != facet) or (member_scoped and (facet == "unknown" or facet not in allowed)):
                 continue
-            rows.append({"disclosure_state":item.state,"statement_raw":item.statement_raw,"page_index":item.page_index,
-                         "period":facet,"period_raw":item.period_raw,"source_row_label":item.source_row_label})
+            rows.append({"record_kind":"disclosure","disclosure_state":item.state,"statement_raw":item.statement_raw,"page_index":item.page_index,
+                         "period":facet,"period_raw":item.period_raw,"source_row_label":item.source_row_label,
+                         "source_row_page_index":item.source_row_page_index,"source_row_id":item.source_row_id,
+                         "source_column_id":item.source_column_id})
         if rows:
             common={"source_id":add_source(ObservationSource.model_validate(record["source"])),
                     "projection_id":record["projection_id"],"export_id":record["export_id"],
-                    "clause_key":clause.clause_key,"clause_digest":clause.clause_digest}
+                    "clause_key":clause.clause_key if clause else record["clause_key"],
+                    "clause_digest":clause.clause_digest if clause else record["clause_digest"]}
             output["coverage"].extend({**common,**row} for row in rows)
             check_rows()
     output["sources"]=[{"source_id":key,**value} for key,value in sorted(sources.items())]
@@ -216,11 +233,15 @@ def archive(observations, snapshot_id, *, format="csv", max_observations=100000,
             rows=data[name];schema=None
             if format=="csv":
                 text=io.StringIO(newline="");writer=csv.DictWriter(text,fieldnames=[key for key,_ in columns],lineterminator="\n")
-                writer.writeheader();writer.writerows(rows);body=text.getvalue().encode("utf-8")
+                writer.writeheader()
+                for row in rows:
+                    writer.writerow({key: json.dumps(value, ensure_ascii=False, separators=(",", ":")) if isinstance(value, list) else value
+                                     for key, value in row.items()})
+                body=text.getvalue().encode("utf-8")
             else:
                 fields=[]
                 for key,kind in columns:
-                    dtype=decimal_type((row.get(key) for row in rows),pa) if kind=="decimal" else {"string":pa.string(),"int32":pa.int32(),"bool":pa.bool_(),"date32":pa.date32()}[kind]
+                    dtype=decimal_type((row.get(key) for row in rows),pa) if kind=="decimal" else {"string":pa.string(),"int32":pa.int32(),"bool":pa.bool_(),"date32":pa.date32(),"string_list":pa.list_(pa.string())}[kind]
                     fields.append(pa.field(key,dtype,nullable=True))
                 schema=pa.schema(fields,metadata={b"contract":RESEARCH_VERSION.encode()})
                 converted=[]

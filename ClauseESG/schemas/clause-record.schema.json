@@ -37,6 +37,13 @@
           "title": "Label",
           "type": "string"
         },
+        "printed_scope_vocabulary": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Printed Scope Vocabulary",
+          "type": "object"
+        },
         "reading_instruction": {
           "anyOf": [
             {

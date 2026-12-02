@@ -27,6 +27,28 @@ class CandidateRejection(FrozenModel):
     reason: str
 
 
+class PagePlanDecision(FrozenModel):
+    page_index: int = Field(ge=0)
+    rank: int | None = Field(ge=1)
+    lexical_rank: int | None = Field(ge=1)
+    decision: Literal["selected", "page_limit", "outside_shortlist"]
+    routes: list[Literal["lexical", "fallback", "adjacent", "weak_text", "hint", "shared_table"]]
+    score: float
+    basis: Literal["printed_annual_row", "phrase", "word_group", "vocabulary", "vocabulary_value_row", "none"]
+    terms: list[str]
+    annual_row: bool
+    exact_label: bool
+    numeric_table: bool
+    matched_clause_count: int
+
+
+class ClausePagePlan(FrozenModel):
+    clause_key: str
+    contract_digest: str
+    page_limit: int
+    pages: list[PagePlanDecision]
+
+
 class ResultAssessment(FrozenModel):
     execution_state: Literal["running", "completed", "interrupted"] = "running"
     search_coverage: Literal["in_progress", "bounded_complete", "incomplete"] = "in_progress"

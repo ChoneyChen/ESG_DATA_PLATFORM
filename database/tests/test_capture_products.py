@@ -48,7 +48,7 @@ def field(value, role="table"):
 
 def archive(source="source-a", periods=("2023", "2024", "2025"), *, known=False, publication=2026,
             amount="1.530140000000000000001", interpretation="one", two_targets=False, statement=None,
-            unit="吨", value_role=None, structure=None, scope_differences=(), disclosures=()):
+            unit="吨", value_role=None, structure=None, scope_differences=(), disclosures=(), coverage_fields=None):
     pdf_sha = sha256(source.encode()).hexdigest()
     resource = ReportResource(pdf_id=source, asset_id="pdf-"+pdf_sha[:24], sha256=pdf_sha, original_filename="synthetic.pdf",
         company=Company(name="资源企业"), publication_year=publication)
@@ -78,7 +78,7 @@ def archive(source="source-a", periods=("2023", "2024", "2025"), *, known=False,
     properties, evidence = property_tables(facts)
     members = {"facts": facts, "properties": properties, "evidence": evidence, "relations": links,
         "targets": targets, "coverage": [ClauseCoverage(clause_key=key, clause_digest=targets[key]["clause_digest"],
-            state="covered" if facts else "not_found", fact_count=len(facts), disclosure_observations=list(disclosures)).model_dump(mode="json") for key in keys],
+            state="covered" if facts else "not_found", fact_count=len(facts), disclosure_observations=list(disclosures), **(coverage_fields or {})).model_dump(mode="json") for key in keys],
         "document": document.model_dump(mode="json"), "diagnostics": []}
     content = {role: canonical(body) for role, body in members.items()}
     files = [ExportFile(name=role+".json", role=role, sha256=sha256(data).hexdigest(), bytes=len(data), records=1 if role=="document" else len(members[role])) for role, data in content.items()]
@@ -164,7 +164,7 @@ def test_latest_report_and_explicit_restated_policy_are_versioned_and_do_not_ove
     client, bridge = system
     _, old = receive(client, bridge, source="older", known=True, publication=2025, periods=("2023",), amount="100")
     _, new = receive(client, bridge, source="newer", known=True, publication=2026,
-        periods=("01/01/2023-31/12/2023",), amount="110")
+        periods=("01/01/2023-31/12/2023",), amount="110000", unit="kg")
     ids = [old["projection_id"],new["projection_id"]]
     request, all_sources = preview(client, ids)
     frozen = publish(client, request, all_sources)
@@ -175,6 +175,11 @@ def test_latest_report_and_explicit_restated_policy_are_versioned_and_do_not_ove
     by_source = {row["source"]["document_id"]:row for row in records}
     assert by_source["newer"]["period"]["start"] == "2023-01-01"
     assert next(row for row in latest["decisions"] if row["selected"])["observation_id"] == by_source["newer"]["observation_id"]
+    response = client.get("/v1/research/comparisons", params={
+        "left_observation_id":by_source["older"]["observation_id"],"right_observation_id":by_source["newer"]["observation_id"],
+        "design":"cross_company"})
+    assert response.status_code==200, response.text
+    assert not response.json()["comparable"] and "different_issuers_unconfirmed" in response.json()["reasons"]
     request, previous = preview(client, ids, "prefer_explicit_restated")
     link = {"newer_observation_id":by_source["newer"]["observation_id"],"older_observation_id":by_source["older"]["observation_id"],"reason":"Reviewed synthetic correction"}
     response = client.post("/v1/restatements", json=link)
@@ -186,6 +191,59 @@ def test_latest_report_and_explicit_restated_policy_are_versioned_and_do_not_ove
     assert client.get("/v2/datasets/"+frozen["dataset_version_id"]+"/observations").json()["total"] == 2
     cycle = client.post("/v1/restatements", json={"newer_observation_id":link["older_observation_id"],"older_observation_id":link["newer_observation_id"],"reason":"must refuse cycle"})
     assert cycle.status_code == 409
+
+
+def test_study_axes_use_frozen_definition_and_scope_without_promoting_every_optional_field(system):
+    from esg_database.comparison import compare_study
+    from esg_database.products_contracts import Observation
+
+    client, bridge = system
+    _, projection = receive(client, bridge, known=True, periods=("2024",), value_role="actual")
+    first = client.get("/v1/projections/"+projection["projection_id"]+"/observations").json()["items"][0]
+    defn = {"purposes":{"comparison":{"required_axes":["pollutant"]}}}
+    first["identity"]["dimensions"]["pollutant"] = field("COD").model_dump(mode="json")
+    first["identity"]["entity_aggregation_role"] = field("group").model_dump(mode="json")
+    left = Observation.model_validate(first)
+    right = left.model_copy(deep=True).model_dump(mode="json")
+    right["observation_id"] = "second"
+    right["source"]["report_company"] = "另一发行人"
+    right["identity"]["reporting_entity"] = field("另一集团").model_dump(mode="json")
+    right["identity"]["dimensions"]["audit_comment"] = field("2019 sample method review").model_dump(mode="json")
+    right["value"]["unit_raw"] = "kg"
+    def compare(*axes):
+        return compare_study(left, Observation.model_validate(right), "cross_company", defn, axes)
+    assert compare().comparable and compare().normalized_unit == "tonne"
+    right["clause_digest"] = "new-reading-hints"
+    old_contract = {**defn,"reading":{"vocabulary":{"unit_terms":["tonne"]}}}
+    new_contract = {**defn,"reading":{"vocabulary":{"unit_terms":["tonne"],"annual_read_labels":["printed COD"]}}}
+    def compare_definitions():
+        return compare_study(left, Observation.model_validate(right), "cross_company", old_contract,
+                             right_contract=new_contract)
+    assert compare_definitions().comparable
+    new_contract["reading"]["vocabulary"]["unit_terms"] = ["concentration"]
+    assert "definition_differs" in compare_definitions().reasons
+    right["clause_digest"] = left.clause_digest
+    assert "identity_unconfirmed:audit_comment" in compare("audit_comment").reasons
+    right["identity"]["dimensions"]["pollutant"] = field("NH3-N").model_dump(mode="json")
+    assert "identity_differs:pollutant" in compare().reasons
+    right["identity"]["denominator"] = field("revenue").model_dump(mode="json")
+    right["identity"]["value_role"] = field("target").model_dump(mode="json")
+    assert {"identity_unconfirmed:denominator","identity_differs:value_role"} <= set(compare().reasons)
+    right["value"]["value_numeric"] = None
+    assert "right:quantitative_measurement_unavailable" in compare().reasons
+
+
+def test_missing_historical_coverage_does_not_fabricate_read_completion():
+    from esg_database.research import tables
+    target = {"clause_key":"A","clause_digest":"digest","source":{"document_id":"legacy"},
+              "export_id":"e","projection_id":"p","execution_state":"interrupted"}
+    records = [{**target,"coverage":None},
+               {**target,"coverage":{"clause_key":"B","clause_digest":"d2","state":"covered","fact_count":1}}]
+    absent, legacy = tables([],coverage=records)["coverage"]
+    assert absent["record_kind"] == "clause_summary" and absent["reading_completion"] == "unknown"
+    assert not absent.get("coverage_state") and "fact_count" not in absent
+    assert legacy["fact_count"] == 1 and legacy["reading_completion"] == "unknown"
+    assert legacy["reasons"] is None and legacy["covered_scopes"] is None
 
 
 def test_projection_finds_its_scope_using_frozen_coordinates(system):
@@ -273,7 +331,7 @@ def test_research_csv_and_parquet_have_exact_decimals_typed_years_and_frozen_def
     assert result.status_code==200,result.text
     with ZipFile(io.BytesIO(result.content)) as zipped:
         manifest=json.loads(zipped.read("manifest.json"))
-        assert manifest["schema_version"]=="capture-research-1.2"
+        assert manifest["schema_version"]=="capture-research-1.3"
         assert manifest["complete"] and manifest["observations"]==3 and not manifest["aggregation_performed"]
         rows=list(csv.DictReader(io.StringIO(zipped.read("facts.csv").decode())))
         assert {row["year"] for row in rows}=={"2023","2024","2025"}
@@ -328,11 +386,15 @@ def test_qualitative_projection_preserves_unknown_period_and_literal_statement(s
 def test_coverage_export_carries_zero_fact_disclosure_and_respects_published_members(system):
     client, bridge = system
     selected={"state":"not_applicable","statement_raw":"Not applicable to Northern division",
-              "period_raw":"2024","page_index":4,"source_row_label":"Northern division"}
+              "period_raw":"2024","page_index":4,"source_row_label":"Northern division","source_row_page_index":3,
+              "source_row_id":"row-10","source_column_id":"FY24"}
     unselected={"state":"not_disclosed","statement_raw":"This metric was not disclosed",
                 "period_raw":"2023","page_index":5}
     separate={"state":"not_available","statement_raw":"Data unavailable","period_raw":"2024","page_index":9}
-    _, report=receive(client,bridge,source="public-member",periods=("2024",),disclosures=(selected,unselected))
+    _, report=receive(client,bridge,source="public-member",periods=("2024",),disclosures=(selected,unselected),
+                     coverage_fields={"reasons":["object_budget_exhausted","document_read_failed"],
+                                      "required_scopes":["group","site"],"covered_scopes":["site"],
+                                      "candidate_objects":2,"inspected_objects":1})
     receipt, zero=receive(client,bridge,source="no-public-member",periods=(),disclosures=(separate,))
     assert receipt["accepted_facts"]==0
 
@@ -346,6 +408,14 @@ def test_coverage_export_carries_zero_fact_disclosure_and_respects_published_mem
             manifest=json.loads(zipped.read("manifest.json"))
         return coverage,sources,definitions,manifest
 
+    partial = "/v1/projections/"+report["projection_id"]+"/export"
+    rows, _, _, _ = download(partial)
+    summary, = (r for r in rows if r["record_kind"] == "clause_summary")
+    assert (summary["coverage_state"], summary["fact_count"], summary["reading_completion"]) == ("covered", "1", "incomplete")
+    assert json.loads(summary["required_scopes"]) == ["group","site"]
+    assert json.loads(summary["covered_scopes"]) == ["site"]
+    assert json.loads(summary["reasons"]) == ["object_budget_exhausted","document_read_failed"]
+    assert summary["execution_state"] == "completed" and len(rows)==3
     internal="/v1/projections/"+zero["projection_id"]+"/export"
     coverage,sources,definitions,manifest=download(internal)
     assert manifest["observations"]==0
@@ -363,6 +433,8 @@ def test_coverage_export_carries_zero_fact_disclosure_and_respects_published_mem
     coverage,sources,_,_=download(public)
     assert [item["statement_raw"] for item in coverage]==[selected["statement_raw"]]
     assert coverage[0]["coverage_state"]=="" and coverage[0]["page_index"]=="4"
+    assert (coverage[0]["source_row_page_index"],coverage[0]["source_row_id"],coverage[0]["source_column_id"])==("3","row-10","FY24")
+    assert coverage[0]["record_kind"]=="disclosure" and not coverage[0]["required_scopes"] and not coverage[0]["execution_state"]
     assert [item["pdf_id"] for item in sources]==["public-member"]
     assert download(public,period="2023")[0]==[]
     assert download(public,clause_key="TEST.unselected")[0]==[]

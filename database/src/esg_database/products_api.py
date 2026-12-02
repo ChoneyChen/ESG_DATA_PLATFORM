@@ -4,6 +4,8 @@ from fastapi import APIRouter, HTTPException, Request, Query, Path
 from fastapi.responses import Response
 from esg_runtime.local_operator import require_local_origin, LOOPBACK_HOSTS
 from .projection import TRANSFORM_VERSION
+from .comparison import compare_study
+from .products_contracts import StudyDesign, StudyComparison
 from .selection import preview_dataset, publish_dataset, record_restatement, preview_observations
 from .products_contracts import (ProjectionStatus, ProjectionPage, DatasetRequest, DatasetPreview,
     PublishRequest, WithdrawalRequest, RestatementRequest, DatasetVersion, DatasetPage, ObservationPage, ProductDefinition, CaptureProductState, PreviewQuery, ObservationSource, Observation, ProjectionSelection, ProjectionCleanupResult, ProjectionPurgeResult)
@@ -36,6 +38,13 @@ def product_router(bridge, release, projector):
     @router.get("/v1/research-contract")
     def research_schema():
         return research_contract()
+
+    @router.get("/v1/research/comparisons", response_model=StudyComparison)
+    def study_comparison(left_observation_id: str, right_observation_id: str, design: StudyDesign,
+                         required_axes: list[str] = Query(default_factory=list)):
+        rows = bridge.call("observation_pair", {"left": left_observation_id, "right": right_observation_id})
+        return compare_study(Observation.model_validate(rows["left"]), Observation.model_validate(rows["right"]),
+                             design, rows["left_definition"], required_axes, right_contract=rows["right_definition"])
 
     @router.get("/v1/ingestion/exports/{export_id}/projection", response_model=ProjectionStatus)
     def projection(export_id: str):

@@ -9,10 +9,10 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/"src"),str(ROOT.parent/"ExtractESG/contracts/src"),str(ROOT.parent/"tools")]
 from contract_types import declarations
 from esg_database.contracts import CaptureFactPage
-from esg_database.products_contracts import (Observation,ProjectionSummary,ProjectionStatus,SourceSelectionPolicy,DatasetRequest,
+from esg_database.products_contracts import (Observation,StudyComparison,ProjectionSummary,ProjectionStatus,SourceSelectionPolicy,DatasetRequest,
     DatasetPreview,PublishRequest,WithdrawalRequest,RestatementRequest,DatasetVersion,ObservationPage,DatasetPage,ProjectionPage,ProductDefinition,CaptureProductState,PreviewQuery,ObservationSource,ProjectionSelection,ProjectionCleanupResult,ProjectionPurgeResult)
 
-MODELS={model.__name__:model for model in (CaptureFactPage,Observation,ProjectionSummary,ProjectionStatus,SourceSelectionPolicy,DatasetRequest,
+MODELS={model.__name__:model for model in (CaptureFactPage,Observation,StudyComparison,ProjectionSummary,ProjectionStatus,SourceSelectionPolicy,DatasetRequest,
     DatasetPreview,PublishRequest,WithdrawalRequest,RestatementRequest,DatasetVersion,ObservationPage,DatasetPage,ProjectionPage,ProductDefinition,CaptureProductState,PreviewQuery,ObservationSource,ProjectionSelection,ProjectionCleanupResult,ProjectionPurgeResult)}
 
 

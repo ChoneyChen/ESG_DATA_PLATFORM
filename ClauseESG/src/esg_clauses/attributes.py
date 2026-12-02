@@ -14,6 +14,7 @@ class AttributeDefinition(StrictModel):
     vocabulary: list[VocabularyEntry] = Field(default_factory=list)
     context_terms: list[str] = Field(default_factory=list)
     context_levels: list[Literal["local", "report"]] = Field(default_factory=lambda: ["local", "report"])
+    printed_scope_vocabulary: dict[str, str] = Field(default_factory=dict)
     value_pattern: str | None = Field(default=None, min_length=1, max_length=1000)
 
     @field_validator("value_pattern")
@@ -29,7 +30,7 @@ class AttributeDefinition(StrictModel):
     @model_serializer(mode="wrap")
     def frozen_shape(self, serializer):
         body = serializer(self)
-        for field in ("context_levels", "value_pattern"):
+        for field in ("context_levels", "value_pattern", "printed_scope_vocabulary"):
             if field not in self.model_fields_set:
                 body.pop(field, None)
         return body

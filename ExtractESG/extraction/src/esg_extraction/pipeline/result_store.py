@@ -77,9 +77,11 @@ class ResultStore:
                     if not existing:
                         self.artifacts.write(self.run_id,f'facts/{fid}.json',fact)
                     identity = fact.get('identity',{}).get('reporting_period',{})
-                    pages = [e['page_index'] for e in fact['evidence'] if e.get('page_index') is not None]
+                    locations = [e for e in fact['evidence'] if e.get('page_index') is not None]
+                    page = next((e['page_index'] for e in locations if e['role'] in ('value', 'statement')),
+                                min((e['page_index'] for e in locations), default=None))
                     db.execute('INSERT INTO facts VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET period=excluded.period,kind=excluded.kind,page=excluded.page,digest=excluded.digest',
-                        (fid,period_label(identity.get('value')),fact['value']['kind'],min(pages) if pages else None,signature))
+                        (fid,period_label(identity.get('value')),fact['value']['kind'],page,signature))
                     self._index_terms(db,fact)
                     changed = True
                 for link in links:

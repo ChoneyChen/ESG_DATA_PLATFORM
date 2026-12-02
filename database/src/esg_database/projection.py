@@ -1,18 +1,25 @@
 """Deterministic organization of admitted facts, never another extraction or model call."""
 from collections import Counter, defaultdict
 from datetime import date
+import re
+import unicodedata
+from esg_data.quantities import standard_unit
 from esg_contracts.facts import SourceFact
 from esg_data.hashing import digest
-from esg_data.periods import normalize_period, period_label, ReportedPeriod
+from esg_data.periods import YEAR, normalize_period, period_label, ReportedPeriod
 from .products_contracts import Observation, ObservationSource, ComparisonStatus, ProjectionSummary, ProductDefinition
 from esg_reports.contract import ReportResource
 
-TRANSFORM_VERSION = "capture-observation-1.2"
+TRANSFORM_VERSION = "capture-observation-1.3"
 
 
 def period_facet(period):
     period=normalize_period(period) if not isinstance(period,ReportedPeriod) else period
     return "unknown" if period is None or period.kind=="unknown" else period_label(period.model_dump(mode="json"))
+
+
+def dated_period(period):
+    return period.kind != "unknown" and bool(period.year or period.start or period.end or re.search(YEAR, period.raw))
 
 
 def period_coordinate(period):
@@ -75,6 +82,19 @@ def _has_applicable_scope(fact, period, contract, mapping):
     return False
 
 
+def source_measure(fact):
+    label = " ".join(unicodedata.normalize("NFKC", fact.source_row_label or "").split())
+    if fact.value.kind != "quantitative":
+        return [label.casefold(), "statement"]
+    unit = standard_unit(fact.value.unit_raw)
+    if unit:
+        # Publishers sometimes move a unit between its column and a row-label suffix.
+        suffix = re.search(r"\s*[(（]([^()（）]+)[)）]$", label)
+        if suffix and standard_unit(suffix[1]) == unit:
+            label = label[:suffix.start()].rstrip()
+    return [label.casefold(), unit[0] if unit else fact.value.unit_raw, fact.value.comparator]
+
+
 def _occurrence(fact, document):
     values = []
     for item in fact.evidence:
@@ -130,7 +150,7 @@ def compile_projection(payload):
             reasons = []
             if source_conflict: reasons.append("source_metadata_conflict")
             if relation != "match": reasons.append("target_relation:" + relation)
-            if period.kind == "unknown": reasons.append("period_unknown")
+            if not dated_period(period): reasons.append("period_unknown")
             if fact.quality != "grounded": reasons.append("source_confirmation_pending")
             if fact.value.kind == "quantitative" and fact.value.parse_status != "parsed": reasons.append("structured_value_not_available")
             if contract:
@@ -148,8 +168,7 @@ def compile_projection(payload):
             # measured subject is unknown, preserve separate physical sources.
             source_partition = None if _known(fact.identity.reporting_entity) else source.pdf_sha256 or fact.document_id
             issuer = source.report_company_id or source.report_company or source.pdf_sha256 or fact.document_id
-            comparison_key = digest([key, contract["clause_digest"], issuer, identity, source_partition, fact.source_row_label,
-                fact.value.unit_raw if fact.value.kind == "quantitative" else "statement"]) if not reasons else None
+            comparison_key = digest([key, contract["clause_digest"], issuer, identity, source_partition, source_measure(fact)]) if not reasons else None
             title = contract.get("labels", {}).get("zh") or contract.get("labels", {}).get("en") or key if contract else "来源原值"
             observation_id = "observation-" + digest([TRANSFORM_VERSION, fact.model_dump(mode="json"),
                 contract["clause_digest"] if contract else None, link["mapping"], source.model_dump(mode="json")])

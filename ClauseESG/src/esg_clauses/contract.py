@@ -94,6 +94,10 @@ class ClauseContract(StrictModel):
             self.output_scopes
         ):
             raise ValueError("Repeated output scope identity")
+        for name, attribute in self.attributes.items():
+            for group in attribute.printed_scope_vocabulary.values():
+                if not self.reading.vocabulary.get(group):
+                    raise ValueError(f"Attribute {name} references an empty or unknown reading vocabulary: {group}")
         if not any(scope.required for scope in self.output_scopes):
             raise ValueError("At least one output scope must be required")
         return self

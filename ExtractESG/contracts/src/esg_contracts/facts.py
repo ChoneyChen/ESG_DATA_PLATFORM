@@ -210,6 +210,17 @@ class DisclosureObservation(FrozenModel):
     page_index: int = Field(ge=0)
     period_raw: str | None = None
     source_row_label: str | None = None
+    source_row_page_index: int | None = Field(default=None, ge=0)
+    source_row_id: str | None = None
+    source_column_id: str | None = None
+
+    @model_serializer(mode="wrap")
+    def printed_location_when_bound(self, serializer):
+        body = serializer(self)
+        for key in ("source_row_page_index", "source_row_id", "source_column_id"):
+            if body.get(key) is None:
+                body.pop(key, None)
+        return body
 
 
 class ClauseCoverage(FrozenModel):

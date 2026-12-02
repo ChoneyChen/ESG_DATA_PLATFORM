@@ -426,6 +426,9 @@ def test_annual_repair_reads_only_missing_printed_cells(documents, repository, t
                 measurements = [{"value": "22,386", "period": "2025"}]
             else:
                 assert context["missing_period_rows"] == [{
+                    "row_ref":"line-2", "row_context":"Scope 1 GHG Emissions (Metric Tons CO2eq) Global (Operational Control)",
+                    "header": "Key Performance Indicators Boundary 2024 2025 GRI CSRD SASB NSF ISSB",
+                    "reported_context": {"reporting_boundary": "Global (Operational Control)"},
                     "clause_key": clause.clause_key, "label": "Scope 1 GHG Emissions",
                     "periods": ["2024"], "printed_cells": {"2024": "16,593"},
                 }]
@@ -451,6 +454,9 @@ def test_dense_annual_page_splits_only_its_wide_reading_group():
     page_text = {0: annual, 1: annual, 2: values, 3: "Environmental chapter 2022 2023 2024"}
     assert list(_reading_groups(readings, page_text, 6144)) == [[0, wide[:13]], [0, wide[13:]], *readings[1:]]
     assert list(_reading_groups(readings, page_text, 8192)) == readings
+    small = [group for _, group in _reading_groups(readings[:1], page_text, 2048)]
+    assert list(map(len, small)) == [6, 7, 6, 7]
+    assert [key for group in small for key in group] == wide
 
 
 def test_clause_declared_annual_row_can_repair_an_empty_initial_answer(documents, repository, tmp_path):
@@ -466,6 +472,9 @@ def test_clause_declared_annual_row_can_repair_an_empty_initial_answer(documents
         def complete(self, **kwargs):
             self.calls.append(kwargs)
             expected = [{"clause_key": clause.clause_key, "label": "Scope 3 GHG Emissions",
+                         "header":"Key Performance Indicators Boundary 2024 2025 GRI",
+                         "row_ref":"line-2", "row_context":"Scope 3 GHG Emissions (Metric Tons CO2eq) Supply Chain",
+                         "reported_context": {"reporting_boundary": "Supply Chain"},
                          "periods": ["2024", "2025"],
                          "printed_cells": {"2024": "4,401,699", "2025": "3,981,422"}}]
             assert kwargs["context"]["annual_rows"] == expected
@@ -605,7 +614,8 @@ def test_legend_repair_fills_only_missing_marked_columns(documents, repository, 
     assert {fact["value"]["value_raw"] for fact in result["facts"]} == {"0", "330,036"}
     assert result["coverage"][0]["disclosure_observations"] == [{
         "state": "not_available", "statement_raw": legend, "page_index": 0,
-        "period_raw": "2019", "source_row_label": label,
+        "period_raw": "2019", "source_row_label": label, "source_row_page_index": 0,
+        "source_row_id": "line-2", "source_column_id": "2019",
     }]
 
 
@@ -753,3 +763,131 @@ def test_narrative_inventory_preserves_modifiers_as_one_literal(literal):
 def test_document_reader_rejects_retired_ir_versions(documents):
     root=documents.resolve('ir-example');path=root/'manifest.json';body=json.loads(path.read_text());body['schema_version']='document-ir-v0.8';path.write_text(json.dumps(body))
     with pytest.raises(ValueError,match='unsupported Document IR schema'):documents.document('ir-example')
+
+
+def test_same_label_amount_year_different_plants_remain_distinct(documents, repository, tmp_path):
+    key = "E3-4_01"
+    clause = repository.get(key)
+    vocabulary = {**clause.reading.vocabulary, "annual_read_labels": ["Water consumption"]}
+    clause = clause.model_copy(update={"reading": clause.reading.model_copy(update={"vocabulary": vocabulary})}).seal()
+    text = ("Indicator Entity 2024 2025\nWater consumption North Plant 10 20\n"
+            "Indicator Entity 2025 2024\nWater consumption South Plant 20 10")
+    documents.pages = lambda asset: [PDFPageText(page_index=0, text=text)]
+
+    class PartialPlants(Model):
+        def complete(self, **kwargs):
+            c = kwargs["context"]
+            self.calls.append(c)
+            if len(self.calls) == 1:
+                samples = [("line-2", "2024", "10")]
+            else:
+                assert [(r["row_ref"], r["periods"]) for r in c["missing_period_rows"]] == [
+                    ("line-2", ["2025"]), ("line-4", ["2025", "2024"])]
+                samples = [("line-4", "2025", "20"), ("line-2", "2025", "20"), ("line-4", "2024", "10"),
+                           ("bogus-ref", "2024", "10")]
+            return {"items": [{"clause_key": key, "label": "Water consumption", "row_ref": ref,
+                               "period": year, "value": value, "unit": "m³"} for ref, year, value in samples]}, {}
+
+    model = PartialPlants()
+    result = run_backbone(documents, model, FileArtifactPort(tmp_path / "out"), "plants",
+                          RunRequest(ir_run_id="ir-example", clause_keys=[key]), {key: clause})
+    assert len(model.calls) == 2
+    facts = result["facts"]
+    assert sorted((f["identity"]["reporting_entity"]["raw_text"], f["evidence"][0]["column_id"],
+                   f["value"]["value_raw"]) for f in facts) == [
+        ("North Plant", "2024", "10"), ("North Plant", "2025", "20"),
+        ("South Plant", "2024", "10"), ("South Plant", "2025", "20")]
+    assert len({f["source_anchor_id"] for f in facts}) == 4
+
+
+def test_physical_frame_binds_proven_continuation_only(documents, repository):
+    from esg_contracts.evidence import EvidenceFrame
+    from esg_extraction.pipeline.engine import _fact
+    from esg_extraction.pipeline.page_reading import AnnualPage, missing_annual_periods
+
+    document = documents.document("ir-example")
+    assert documents.page_tables("ir-example", 0, document.snapshot_id)[0].object_id == "t"
+    with pytest.raises(ValueError, match="snapshot"):
+        documents.page_tables("ir-example", 0, "ir-example:0")
+    frame = EvidenceFrame.model_validate(dict(kind="table", digest="t", object_id="table-b", page_index=4,
+        columns={"c2": ["2023"], "c3": ["2024"]}, column_sources={col: [
+            dict(object_type="cell", object_id="head-"+col, text=year, page_index=3)]
+            for col, year in (("c2","2023"), ("c3","2024"))},
+        rows=[dict(row_role="data", row_id="r6", label="Energy consumption", cells=[
+            dict(cell_id="r6-"+col, column_id=col, raw_text=value, page_index=4)
+            for col, value in (("c2", "30"), ("c3", "31"))])]))
+    from esg_contracts.evidence import TextEvidence
+    boundary = TextEvidence(object_type="cell", object_id="r6-c4", text="Global (Equity Share)", page_index=4)
+    frame = frame.model_copy(update={
+        "rows": [frame.rows[0].model_copy(update={"context_columns": {"c4": boundary}})],
+        "column_sources": {**frame.column_sources, "c4": [boundary.model_copy(update={
+            "object_id": "head-c4", "text": "Boundary", "page_index": 3})]},
+    })
+    text = "Energy consumption 30 31"
+    page = AnnualPage(text, [frame], 4)
+    key = "E1-5_01"
+    item = dict(clause_key=key, label="Energy consumption", value="31", period="2024")
+    row = page.match(item)
+    assert row["row_ref"] == "table-b/r6"
+    assert missing_annual_periods([item], page, {key}, [])[0]["printed_cells"] == {"2023":"30"}
+    fact, _ = _fact(document, repository.get(key), 4, item, True, text, row)
+    assert [(e.role, e.page_index, e.object_id) for e in fact.evidence] == [
+        ("value", 4, "pdf-page-5"), ("value", 4, "r6-c3"), ("column_header", 3, "head-c3")]
+    assert fact.identity.reporting_boundary.raw_text == "Global (Equity Share)"
+    assert fact.identity.reporting_boundary.evidence[0].object_id == "r6-c4"
+    assert not AnnualPage(text).match(item)
+
+
+def test_cell_specific_footnote_only_binds_to_its_own_year():
+    from esg_extraction.pipeline.engine import _disclosure, _related_disclosure_notes
+
+    text = "Annual indicators 2024 2023 2022\nFactory emissions N/A Note 2 N/A 12"
+    pages = {6: text, 8: "(2) Data not available"}
+    base = dict(label="Factory emissions", value="N/A",
+                disclosure={"state":"not_available", "statement_raw":"Data not available"})
+    notes = _related_disclosure_notes(pages, 6)
+    matched = _disclosure({**base, "period":"2024"}, 6, True, text, notes)
+    assert (matched.page_index, matched.source_row_page_index, matched.source_row_id, matched.source_column_id) == (
+        8, 6, "line-2", "2024")
+    assert not _disclosure({**base, "period":"2023"}, 6, True, text, notes)
+
+
+def test_printed_boundary_cannot_supply_an_unstated_entity_type_or_emission_method(documents, repository):
+    from esg_extraction.pipeline.engine import _fact
+    from esg_extraction.pipeline.page_reading import AnnualPage
+
+    source = ("Indicators Boundary 2024 2025\nScope 1 GHG Emissions (Metric Tons CO2eq) "
+              "Global (Operational Control) 16,593 22,386\nFirst Solar Corporate Responsibility Report | 2026")
+    item = dict(label="Scope 1 GHG Emissions", value="16,593", period="2024",
+        unit="Metric Tons CO2eq", attributes=dict(reporting_entity="First Solar",
+        entity_aggregation_role="Global (Operational Control)", measurement_method="operational_control"))
+    row = AnnualPage(source).match(item)
+    fact, _ = _fact(documents.document("ir-example"), repository.get("E1-6_07"), 83, item, True, source, row)
+    assert fact.identity.reporting_boundary.raw_text == "Global (Operational Control)"
+    assert all(getattr(fact.identity, k).value is None
+               for k in ("measurement_method", "entity_aggregation_role", "reporting_entity"))
+    # A named group boundary can legitimately state the actual entity type.
+    complete = source.replace("Global (Operational Control)", "Group").replace(
+        "First Solar Corporate Responsibility Report | 2026", "Reporting entity: First Solar")
+    item["attributes"] = {"reporting_entity":"First Solar", "entity_aggregation_role":"Group"}
+    fact, _ = _fact(documents.document("ir-example"), repository.get("E1-6_07"), 83, item, True,
+                    complete, AnnualPage(complete).match(item))
+    assert fact.identity.entity_aggregation_role.raw_text == "Group"
+    assert fact.identity.reporting_entity.raw_text == "First Solar"
+
+
+def test_repair_requests_only_the_omitted_footnoted_cell():
+    from esg_extraction.pipeline.engine import _period_repair_items
+    from esg_extraction.pipeline.page_reading import AnnualPage, missing_annual_periods
+
+    text = ("Annual indicators 2024 2023 2022\nFactory emissions 10 N/A Note 2 N/A")
+    notes = [("2", "Data not available", 8)]
+    key = "E1-6_07"
+    item = dict(clause_key=key, label="Factory emissions", measurements=[dict(period="2024", value="10")])
+    missing = missing_annual_periods([item], AnnualPage(text), {key}, [], notes)
+    assert len(missing) == 1 and missing[0]["disclosure_notes"] == {"2023":"Data not available"}
+    supplement = dict(period="2023", disclosure={"state":"not_available","statement_raw":"Data not available"})
+    readings = list(_period_repair_items([{**item, "measurements":[supplement]}], missing, text))
+    assert readings[0]["measurements"][0]["period"] == "2023"
+    assert missing_annual_periods([{**item, "measurements":[*item["measurements"], supplement]}],
+                                  AnnualPage(text), {key}, [], notes) == []

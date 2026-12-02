@@ -149,7 +149,13 @@
       "context_terms": [],
       "description": null,
       "label": "水量类型",
-      "reading_instruction": null,
+      "printed_scope_vocabulary": {
+        "consumption": "water_consumption",
+        "discharge": "discharge",
+        "site_count": "site_count",
+        "withdrawal": "withdrawal"
+      },
+      "reading_instruction": "从当前数值的印刷行名或表头读取耗水、取水、排水或基地数等实际指标，保留原词。",
       "source": "dimension",
       "vocabulary": []
     },
@@ -161,13 +167,29 @@
       "context_terms": [],
       "description": null,
       "label": "水风险等级",
-      "reading_instruction": null,
+      "reading_instruction": "保留该数值适用的原文风险或水压力等级和评级依据，例如报告使用的水压力级别。",
+      "source": "dimension",
+      "vocabulary": []
+    },
+    "water_risk_scope": {
+      "context_levels": [
+        "local"
+      ],
+      "context_terms": [],
+      "description": null,
+      "label": "水量适用的风险地区范围",
+      "printed_scope_vocabulary": {
+        "all_areas": "all_water_areas",
+        "other_areas": "other_water_areas",
+        "risk_area": "risk_bounded_areas"
+      },
+      "reading_instruction": "逐行摘录限定这项水量的风险地区范围。总耗水与其中的水风险地区耗水分列时，只给适用的行填写。保留表头或适用脚注中的原词。",
       "source": "dimension",
       "vocabulary": []
     }
   },
   "blocking_reasons": [],
-  "clause_digest": "412d1321b26aefb2c864ab6ef911e37d3de86e7dca02e6c0118d0879a009abb1",
+  "clause_digest": "ce2838bab7f21af255f64c86b83a3e091d729d863d41bc4b91f3b34057d42073",
   "clause_key": "E3-4_02",
   "data_kind": "quantitative",
   "definition": "Total water consumption in areas at water risk, including areas of high-water stress。水风险地区耗水量。耗水是进入边界后未排回水环境或第三方的水量，不等于取水或用水；循环利用量可包含多次利用，不能用其与取水直接相加。储水是存量，储水变化允许负数。水风险区域及定义、测量方法、运营边界必须保留。",
@@ -648,15 +670,16 @@
     {
       "aggregation": "total",
       "axes": {
-        "water_measure": "consumption"
+        "water_measure": "consumption",
+        "water_risk_scope": "risk_area"
       },
       "entity": "group",
-      "label_zh": "年度 · 集团合并 · 总量 · water_measure=consumption",
+      "label_zh": "年度 · 集团合并 · 水风险地区耗水总量",
       "method": null,
       "period": "annual",
       "qualifier": null,
       "required": true,
-      "scope_id": "scope-789008eb645a3cce",
+      "scope_id": "scope-50b404eaf814b04f",
       "value_role": "actual"
     }
   ],
@@ -689,7 +712,8 @@
         "geography",
         "water_risk_class",
         "measurement_method",
-        "aggregation_role"
+        "aggregation_role",
+        "water_risk_scope"
       ]
     },
     "enrichment": {
@@ -702,7 +726,8 @@
         "geography",
         "water_risk_class",
         "aggregation_role",
-        "site"
+        "site",
+        "water_risk_scope"
       ],
       "missing_action": "annotate"
     },
@@ -711,7 +736,8 @@
       "discriminating_axes": [
         "value_role",
         "aggregation_role",
-        "water_measure"
+        "water_measure",
+        "water_risk_scope"
       ],
       "missing_action": "retain"
     }
@@ -720,7 +746,8 @@
   "reading": {
     "allow_regulatory_limit": false,
     "instructions": [
-      "Total water consumption in areas at water risk, including areas of high-water stress。水风险地区耗水量。耗水是进入边界后未排回水环境或第三方的水量，不等于取水或用水；循环利用量可包含多次利用，不能用其与取水直接相加。储水是存量，储水变化允许负数。水风险区域及定义、测量方法、运营边界必须保留。"
+      "Total water consumption in areas at water risk, including areas of high-water stress。水风险地区耗水量。耗水是进入边界后未排回水环境或第三方的水量，不等于取水或用水；循环利用量可包含多次利用，不能用其与取水直接相加。储水是存量，储水变化允许负数。水风险区域及定义、测量方法、运营边界必须保留。",
+      "读取风险地区实际消耗的绝对水量。区分全公司总耗水、风险地区取水/排水、比例和基地数量。保留披露的风险评估范围、风险等级、用水分项及期间。"
     ],
     "operator": "water",
     "rules": [
@@ -793,6 +820,9 @@
     ],
     "schema_version": "clause-reading-1.1",
     "vocabulary": {
+      "all_water_areas": [
+        "re:(?:all (?:sites|locations|areas|operations)|(?:company|group)[- ]wide|全部(?:场址|地区|区域)|所有(?:场址|地区|区域)|全集团)"
+      ],
       "alternative_source": [
         "替代水源",
         "替代水",
@@ -813,7 +843,8 @@
         "use"
       ],
       "discharge": [
-        "re:(?:排水|废水排放|污水排放|排放(?:的)?废水|discharg|effluent)"
+        "re:(?:排水|废水排放|污水排放|排放(?:的)?废水|discharg|effluent)",
+        "re:\\bdrainage\\b"
       ],
       "freshwater": [
         "re:(?:淡水|新水|新鲜水|取新水|fresh\\s*water|freshwater)"
@@ -864,6 +895,9 @@
         "re:^other\\b",
         "others"
       ],
+      "other_water_areas": [
+        "re:(?:outside (?:of )?(?:areas? (?:of|at) )?(?:water[ -])?(?:risk|stress)|(?:low|no|negligible) (?:water[ -])?(?:risk|stress)|(?:低|无)(?:水压力|水风险)(?:区域|地区|区))"
+      ],
       "ratio_word": [
         "re:(?:%|％|率|占比|比例|比率|比重|\\b(?:percentages?|proportions?|shares?|ratios?|rates?)\\b)"
       ],
@@ -881,6 +915,14 @@
       ],
       "risk_area": [
         "re:(?:风险|缺水|水压力|水资源压力|高水|stress|scarc|risk)"
+      ],
+      "risk_bounded_areas": [
+        "re:(?:areas?|regions?|sites?|locations?|places?|basins?|watersheds?|countries|operations?|facilities)\\s+(?:(?:at|of|with|under|experiencing|exposed\\s+to|facing)\\s+|located\\s+in\\s+(?:areas?\\s+(?:of|at)\\s+)?)?(?:(?:high|extreme(?:ly)?|very|baseline|severe|substantial|elevated|water)[\\s-]+){1,6}(?:risk|stress|scarc)",
+        "re:(?:water[\\s-]+(?:risk|stress(?:ed)?|scarc(?:e|ity))|(?:high|extreme|severe|elevated)[ -](?:risk|stress))\\s+(?:areas?|regions?|sites?|locations?|basins?|watersheds?|countries|facilities)",
+        "re:(?:水风险|缺水|水压力|水资源压力|水资源紧张|水资源短缺|水资源匮乏|水资源高风险)(?:较?高|大|严重|极高)?(?:的)?(?:地区|区域|区|流域|场址|基地)"
+      ],
+      "site_count": [
+        "re:(?:number|count) of (?:sites|facilities|factories|locations|bases)|(?:场址|基地|工厂|设施)(?:数|数量)"
       ],
       "subject_generic": [
         "re:^(?:total|totals|sum|overall|合计|合計|总计|總計|小计|小計|总量|總量|全部)[\\s:：]*(?:\\d{1,2}|[¹²³])?$",
@@ -1003,7 +1045,8 @@
     "canonical_unit": "m3",
     "fixed_axes": {
       "aggregation_role": "total",
-      "water_measure": "consumption"
+      "water_measure": "consumption",
+      "water_risk_scope": "risk_area"
     },
     "unit_dimension": "volume"
   }

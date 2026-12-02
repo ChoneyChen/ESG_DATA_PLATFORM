@@ -14,7 +14,8 @@ def compile_search_plan(clause, *, limit=8):
         **retrieval,
         "fallback_terms": list(dict.fromkeys([*retrieval["positive_terms"], *dictionary_terms])),
     }
-    page = {**common, "matching":"lexical", "supporting_terms": retrieval["context_terms"]}
+    page = {**common, "matching":"lexical", "supporting_terms": retrieval["context_terms"],
+        "vocabulary_groups": {name: clause.reading.vocabulary[name] for name in references}}
     unit_dimensions = list(dict.fromkeys(dimension for rule in clause.reading.rules
         if rule.rule == "unit_dimension" for dimension in rule.allowed))
     objects = {**common, "limit": limit,

@@ -154,6 +154,14 @@ class EvidenceRow(ProtocolModel):
     section: str | None = None
     unit_raw: str | None = None
     cells: list[EvidenceCell]
+    context_columns: dict[str, TextEvidence] = Field(default_factory=dict)
+
+    @model_serializer(mode="wrap")
+    def physical_columns_when_available(self, serializer):
+        result = serializer(self)
+        if not self.context_columns:
+            result.pop("context_columns", None)
+        return result
 
 
 class TextEvidence(ProtocolModel):

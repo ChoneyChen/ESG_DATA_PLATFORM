@@ -18,7 +18,7 @@
 | 模型信封 | model-call-1.0 | [model_calls.py](../ExtractESG/shared_runtime/src/esg_runtime/model_calls.py) |
 | 观测/投影/产品 | capture-observation-1.0 / capture-projection-1.0 / capture-dataset-version-1.0 | [产品DTO](../database/src/esg_database/products_contracts.py) |
 
-观测DTO版本与转换算法版本分开。当前 `TRANSFORM_VERSION=capture-observation-1.2` 定义在 projection.py，已完成投影按其原版本读取。IR 为 document-ir-v0.12，OCR/IR 封装分别是 ocr-package-v1 和 document-ir-package-v1，内部物理模型在 document 模块。
+观测DTO版本与转换算法版本分开。当前 `TRANSFORM_VERSION=capture-observation-1.3` 定义在 projection.py，已完成投影按其原版本读取。IR 为 document-ir-v0.12，OCR/IR 封装分别是 ocr-package-v1 和 document-ir-package-v1，内部物理模型在 document 模块。
 
 ## 单条合同
 
@@ -27,7 +27,7 @@
 | clause_key、group_id、labels、definition | 稳定条款身份、导航组、短名字与核心定义；UI及阅读器消费 |
 | distinguish_from、exclusions、exact_labels | 概念边界、排除与精确别名；归单条所有 |
 | data_kind、value | quantitative/qualitative及目标值语义；定性没有数值规范单位 |
-| attributes | 属性ID→定义、读取指令、分类词典、补读词、local/report来源范围及可选value_pattern。分类代码用于目标冲突时须声明有证据别名的词表。value_pattern按本条语义约束已引用属性的字符串叶子，未声明时保留既有JSON值类型 |
+| attributes | 属性ID→定义、读取指令、分类词典、补读词、local/report来源范围及可选value_pattern。分类代码用于目标冲突时须声明有证据别名的词表。value_pattern按本条语义约束已引用属性的字符串叶子，未声明时保留既有JSON值类型。可选 printed_scope_vocabulary 将实际口径编码关联到本条引用的阅读词组，可按印刷行名或同一行限定语确认水风险区域等实际范围 |
 | retrieval | 正负词、词组、来源优先级、锚点、候选类型和vocabulary_refs；检索从这里取得要求 |
 | reading | 通用算子、自然语言指令、规则和词典；解释器消费声明，不维护另一份指标分支 |
 | purposes | capture保留all_reported；enrichment指定可选字段；target_scope表达目标关系；comparison表达后续比较要求 |
@@ -53,7 +53,9 @@ SourceFact 包含原值、事实和来源标识、可选实际身份及页位置
 
 `ClauseMapping` 单独记录条款摘要、事实 ID、`match`、`different` 或 `uncertain` 及 `reason`。明确冲突的目标判别字段将关系记为 `different`，`scope_differences` 保存冲突字段、实际值、预期值和报告印刷措辞。模型省略关系时保存为 `uncertain`。单条 `reading.vocabulary.matching_statement_terms` 明确识别已实施的做法且原句满足条款读取语义时，可补为 `match`。所有关系都继续保存原值和实际属性。
 
-`ClauseCoverage.state` 描述读取执行情况。`disclosure_observations` 记录目标行或单元格明确说明的 `not_disclosed`、`not_applicable` 或 `not_available`，保留原话、PDF 页下标及适用行名和期间。同一条款可在不同期间同时包含原值和明示缺失。空白、无释义破折号及读取失败保留各自含义。旧记录缺少新增可选字段时继续按原形状读取。
+`ClauseCoverage.state` 描述读取执行情况。`disclosure_observations` 记录目标行或单元格明确说明的 `not_disclosed`、`not_applicable` 或 `not_available`，保留原话、PDF 页下标及适用行名和期间。同一条款可在不同期间同时包含原值和明示缺失。空白、无释义破折号及读取失败保留各自含义。已定位的缺失项可带 source_row_page_index、source_row_id、source_column_id，跨页附注的页号与适用数据行的页号分别保存。已有 IR 的 EvidenceRow.context_columns 提供原行上下文字格的列号及来源。旧记录缺少新增可选字段时继续按原形状读取。
+
+内部科研导出 `capture-research-1.3` 的覆盖表按冻结条款提供汇总行，保留读页限制、要求范围和已覆盖范围，另列逐期间明示状态。已有事实和读取未完成可以同时成立。科研比较使用双方观测及指定设计，返回适用范围、单位依据和逐项判断原因。
 
 ## 端口及HTTP分工
 
@@ -63,6 +65,9 @@ SourceFact 包含原值、事实和来源标识、可选实际身份及页位置
 | Console→编排18080 | ExtractionBatchRequest→ExtractionBatch，原子提交有序报告，读取窗口与候补 | /api/report-extraction-batches及批次详情 |
 | 编排→条款/提取18180 | RunRequest冻结目标；CreateRun携带request、target_snapshot和submission_key | /api/targets/freeze、/api/runs |
 | 提取→文档18080 | PDF 引用、原生文字和原页图像；可选既有 IR 引用 | /api/report-assets/{asset_id}/reading-source、reading-pages、reading-pages/{page_index}/image；/api/evidence/{ir_run_id} |
+| Console→提取 | 冻结页计划，含条款、页数预算、每页入选或排除的依据和顺位 | /api/runs/{run_id}/page-plan/{clause_key} |
+| 提取→文档 | 选用已有 IR 时按快照取得指定原页的表格框架及物理行列 | /api/evidence/{ir_run_id}/pages/{page_index}/tables |
+| 科研→数据库 | 按两个已入库观测、研究设计及必要维度取得只读比较结论 | /v1/research/comparisons |
 | 提取→模型 | instructions/context/schema/images/max_tokens/cancel_check → 页提示或转录及调用回执 | ModelPort，由任务选择本地 Qwen、DeepSeek 或阿里云百炼 |
 | 提取→数据库18280 | 封存ZIP字节→IngestionReceipt | POST /v1/ingestion/exports |
 | Console→数据库 | 接收/投影状态、预览、成员分页、显式发布/撤下 | /v1/ingestion、/v1/projections、/v1/datasets |

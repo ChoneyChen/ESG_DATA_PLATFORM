@@ -257,3 +257,38 @@ def test_physical_evidence_change_still_refuses_execution(documents,repository,t
         def close(self):pass
     with pytest.raises(ValueError,match='Document evidence changed'):runtime.execute(run['run_id'],model=Model())
     assert store.get(run['run_id'])['status']=='failed'
+
+
+def test_page_plan_explains_clause_aliases_and_budget_through_api(tmp_path, repository, documents):
+    from esg_contracts.evidence import PDFPageText
+    from esg_extraction.pipeline.engine import page_plan
+
+    clause = repository.get("E3-4_02")
+    key = clause.clause_key
+    store = RunStore(tmp_path / "runs.db")
+    artifacts = FileArtifactPort(tmp_path / "out")
+    run = store.create(RunRequest(ir_run_id="ir-example", clause_keys=[key]),
+        repository.freeze(repository.select([key])), documents.document("ir-example").model_dump(mode="json"))
+    run_id = run["run_id"]
+    client = TestClient(create_app(lambda: (repository, store, artifacts, documents)))
+    url = f"/api/runs/{run_id}/page-plan/{key}"
+    assert client.get(url).status_code == 404
+    pages = [
+        "Sites experiencing water stress 20",
+        "缺水地区耗水量 57,810",
+        "Water stress. Some water is consumed across our global operations.",
+        "Consumption of water in areas of high stress 42%",
+    ]
+    source = [PDFPageText(page_index=i, text=text) for i, text in enumerate(pages)]
+    jobs, limited = page_plan(source, {key: clause}, 1,
+        record=lambda key, result: artifacts.write(run_id, f"diagnostics/page-plan/{key}.json", result))
+    assert jobs == [[1, [key]]] and limited == [key]
+    response = client.get(url)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["contract_digest"] == clause.clause_digest
+    selected = result["pages"][1]
+    assert selected["basis"] == "vocabulary_value_row" and selected["terms"] == ["耗水", "缺水", "57,810"]
+    assert selected["decision"] == "selected" and selected["rank"] == 1
+    assert all(row["decision"] == "page_limit" for row in result["pages"] if row["page_index"] != 1)
+    assert client.get(f"/api/runs/{run_id}/page-plan/ANOTHER").status_code == 404

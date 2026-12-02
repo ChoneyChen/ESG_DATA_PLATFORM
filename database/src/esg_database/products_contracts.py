@@ -135,6 +135,20 @@ class WithdrawalRequest(Model):
     reason: str = Field(min_length=1, max_length=1000)
 
 
+StudyDesign = Literal["cross_company", "within_company_over_time", "same_company_disclosure"]
+
+
+class StudyComparison(Model):
+    left_observation_id: str
+    right_observation_id: str
+    design: StudyDesign
+    comparable: bool | None
+    duplicate_candidate: bool | None = None
+    normalized_unit: str | None
+    unit_basis: Literal["normalized", "same_printed_row_unit"] | None
+    reasons: list[str]
+
+
 class RestatementRequest(Model):
     newer_observation_id: str
     older_observation_id: str

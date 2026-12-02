@@ -33,6 +33,10 @@ def evidence_router(resolver, resource_lookup=None, pdf_resolver=None):
     def document(ir_run_id: str):
         return call(service.document, ir_run_id)
 
+    @router.get("/{ir_run_id}/pages/{page_index}/tables", response_model=list[EvidenceFrame])
+    def page_tables(ir_run_id: str, page_index: int, source_snapshot: str):
+        return call(service.page_tables, ir_run_id, page_index, source_snapshot)
+
     @router.post("/{ir_run_id}/search", response_model=ObjectSearchPage)
     def search(ir_run_id: str, request: SearchIntent):
         return call(service.search_page, ir_run_id, request)

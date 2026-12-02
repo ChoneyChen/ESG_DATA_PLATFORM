@@ -261,7 +261,25 @@ class DocumentEvidenceService:
 
     def read(self, ir_run_id, reference, chunk_index=0):
         reference = ObjectReference.model_validate(reference)
-        document, tables, raw_tables, texts, _, geometries, local_pages = self._document(ir_run_id)
+        return self._read_frame(self._document(ir_run_id), reference, chunk_index)
+
+    def page_tables(self, ir_run_id, page_index, source_snapshot):
+        """Read existing physical tables of one frozen page, including confirmed inherited headers."""
+        loaded = self._document(ir_run_id)
+        if source_snapshot != loaded[0].snapshot_id:
+            raise ValueError("Document snapshot changed")
+        frames = []
+        for key, table in loaded[2].items():
+            if page_index not in (table.get("page_indices") or [table.get("page_index")]):
+                continue
+            reference = ObjectReference(kind="table", object_id=key, page_index=table["page_index"], score=0)
+            first = self._read_frame(loaded, reference, 0, context_columns=True)
+            frames.append(first)
+            frames.extend(self._read_frame(loaded, reference, i, context_columns=True) for i in range(1, first.chunk_count))
+        return frames
+
+    def _read_frame(self, loaded, reference, chunk_index, *, context_columns=False):
+        document, tables, raw_tables, texts, _, geometries, local_pages = loaded
         if reference.source_snapshot and reference.source_snapshot != document.snapshot_id:
             raise ValueError("Document snapshot changed; prepare a new extraction")
         if reference.kind == "text":
@@ -364,6 +382,16 @@ class DocumentEvidenceService:
                 ]
                 for col in range(int(raw.get("column_count") or 0))
             }
+            row_context = {}
+            if context_columns and view:
+                for cell in physical.values():
+                    col = cell.get("col_index")
+                    if col in view.value_cols or not cell.get("text", "").strip():
+                        continue
+                    if source_cells.get(col):
+                        for row_no in range(cell["row_index"], cell["row_index"] + cell.get("row_span", 1)):
+                            if start <= row_no < end:
+                                row_context.setdefault(row_no, {})[f"c{col}"] = source(cell)
             rows = []
             represented = set()
             if view:
@@ -373,6 +401,7 @@ class DocumentEvidenceService:
                     rows.append(
                         EvidenceRow(
                             row_role="data",
+                            context_columns=row_context.get(line.row, {}),
                             row_id=line.rid,
                             label=line.label,
                             section=line.section,

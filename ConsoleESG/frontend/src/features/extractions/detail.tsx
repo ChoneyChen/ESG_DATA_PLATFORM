@@ -36,6 +36,7 @@ import {
   identityNames,
   OrganizedList,
 } from "./results";
+import { ClausePageSelection } from "./page-plan";
 import { FactPages, ClauseResultPage } from "./result-pages";
 import { extractionBatchesPath } from "./batches";
 const candidateTypes: Record<string, string> = {
@@ -564,6 +565,7 @@ export function ExtractionPage({
               </>
             )}
             {child === "tables" && childId && (run.run ? <ClauseResultPage key={sessionId + ":" + childId} sessionId={sessionId} clauseKey={childId} active={active}/> : <Empty title="等待开始阅读"/>)}
+            {child === "tables" && childId && run.run_id && <ClausePageSelection key={run.run_id + ":" + childId} runId={run.run_id} clauseKey={childId} assetId={report?.asset_id}/>}
             {child === "facts" && (
               <>
                 <ReadError error={results.error} retry={results.reload} />

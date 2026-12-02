@@ -1,0 +1,89 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "comparable": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Comparable"
+    },
+    "design": {
+      "enum": [
+        "cross_company",
+        "within_company_over_time",
+        "same_company_disclosure"
+      ],
+      "title": "Design",
+      "type": "string"
+    },
+    "duplicate_candidate": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Duplicate Candidate"
+    },
+    "left_observation_id": {
+      "title": "Left Observation Id",
+      "type": "string"
+    },
+    "normalized_unit": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Normalized Unit"
+    },
+    "reasons": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Reasons",
+      "type": "array"
+    },
+    "right_observation_id": {
+      "title": "Right Observation Id",
+      "type": "string"
+    },
+    "unit_basis": {
+      "anyOf": [
+        {
+          "enum": [
+            "normalized",
+            "same_printed_row_unit"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Unit Basis"
+    }
+  },
+  "required": [
+    "left_observation_id",
+    "right_observation_id",
+    "design",
+    "comparable",
+    "normalized_unit",
+    "unit_basis",
+    "reasons"
+  ],
+  "title": "StudyComparison",
+  "type": "object"
+}

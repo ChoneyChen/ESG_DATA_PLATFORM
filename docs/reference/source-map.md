@@ -54,6 +54,7 @@
 | [ConsoleESG/frontend/src/features/extractions/create.tsx](../../ConsoleESG/frontend/src/features/extractions/create.tsx) | 源码/配置；职责见模块设计 |
 | [ConsoleESG/frontend/src/features/extractions/detail.tsx](../../ConsoleESG/frontend/src/features/extractions/detail.tsx) | 源码/配置；职责见模块设计 |
 | [ConsoleESG/frontend/src/features/extractions/list.tsx](../../ConsoleESG/frontend/src/features/extractions/list.tsx) | 源码/配置；职责见模块设计 |
+| [ConsoleESG/frontend/src/features/extractions/page-plan.tsx](../../ConsoleESG/frontend/src/features/extractions/page-plan.tsx) | 源码/配置；职责见模块设计 |
 | [ConsoleESG/frontend/src/features/extractions/result-pages.tsx](../../ConsoleESG/frontend/src/features/extractions/result-pages.tsx) | 源码/配置；职责见模块设计 |
 | [ConsoleESG/frontend/src/features/extractions/results.test.tsx](../../ConsoleESG/frontend/src/features/extractions/results.test.tsx) | 测试/样例 |
 | [ConsoleESG/frontend/src/features/extractions/results.tsx](../../ConsoleESG/frontend/src/features/extractions/results.tsx) | 源码/配置；职责见模块设计 |
@@ -324,6 +325,7 @@
 | [ExtractESG/extraction/src/esg_extraction/pipeline/engine.py](../../ExtractESG/extraction/src/esg_extraction/pipeline/engine.py) | Read and transcribe original PDF pages into the two existing fact types. |
 | [ExtractESG/extraction/src/esg_extraction/pipeline/exporting.py](../../ExtractESG/extraction/src/esg_extraction/pipeline/exporting.py) | Immutable, self-contained export. Views and filesystem layout are not APIs. |
 | [ExtractESG/extraction/src/esg_extraction/pipeline/organization.py](../../ExtractESG/extraction/src/esg_extraction/pipeline/organization.py) | Project clause-owned result layouts over referenced source facts. |
+| [ExtractESG/extraction/src/esg_extraction/pipeline/page_planning.py](../../ExtractESG/extraction/src/esg_extraction/pipeline/page_planning.py) | Rank PDF pages from the selected clauses and explain the fixed-budget selection. |
 | [ExtractESG/extraction/src/esg_extraction/pipeline/page_reading.py](../../ExtractESG/extraction/src/esg_extraction/pipeline/page_reading.py) | Compact native-text hints for reading printed rows and their notes. |
 | [ExtractESG/extraction/src/esg_extraction/pipeline/ports.py](../../ExtractESG/extraction/src/esg_extraction/pipeline/ports.py) | Backbone dependencies are value interfaces; implementations own I/O. |
 | [ExtractESG/extraction/src/esg_extraction/pipeline/result_store.py](../../ExtractESG/extraction/src/esg_extraction/pipeline/result_store.py) | Producer-owned facts with a lightweight index; only changed records are written. |
@@ -461,6 +463,7 @@
 | [database/src/esg_database/__init__.py](../../database/src/esg_database/__init__.py) | 源码/配置；职责见模块设计 |
 | [database/src/esg_database/api.py](../../database/src/esg_database/api.py) | Independent local ingestion service. Receipt precedes any review/publication. |
 | [database/src/esg_database/client.py](../../database/src/esg_database/client.py) | One long-lived, serialized SQL adapter; bounded RPC, no per-request shell. |
+| [database/src/esg_database/comparison.py](../../database/src/esg_database/comparison.py) | Pairwise quantitative study decisions for immutable observations. |
 | [database/src/esg_database/contracts.py](../../database/src/esg_database/contracts.py) | Database-owned query contracts. Producer facts are consumed, not redefined. |
 | [database/src/esg_database/http_client.py](../../database/src/esg_database/http_client.py) | Credential-free service port for Console and Plat; no sibling filesystem access. |
 | [database/src/esg_database/ingestion.py](../../database/src/esg_database/ingestion.py) | Receive a sealed archive through a value contract, never a producer directory. |
@@ -491,5 +494,7 @@
 | [tools/check_contracts.py](../../tools/check_contracts.py) | Validate/reindex independent clauses and publish machine-readable module contracts. |
 | [tools/contract_types.py](../../tools/contract_types.py) | Development-only JSON Schema to TypeScript renderer shared by module exporters. |
 | [tools/export_console_types.py](../../tools/export_console_types.py) | Export Console's data types from authoritative Python contracts. |
+| [tools/score_page_reading.py](../../tools/score_page_reading.py) | Score frozen extraction results against independently reviewed PDF cells. No model or service calls. |
+| [tools/test_score_page_reading.py](../../tools/test_score_page_reading.py) | The evaluation itself must preserve same-valued rows and fiscal periods. |
 | [tools/verify_standalone.py](../../tools/verify_standalone.py) | Install SDK wheels outside the checkout and start the current HTTP consumer. |
 | [tools/verify_worker.py](../../tools/verify_worker.py) | Execute the installed worker outside the checkout against an explicit empty document port. |

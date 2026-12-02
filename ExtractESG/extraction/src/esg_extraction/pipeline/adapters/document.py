@@ -3,7 +3,7 @@
 import requests
 from urllib.parse import quote
 from ..ports import DocumentUnavailable
-from esg_contracts.evidence import DocumentReference, PDFPageText
+from esg_contracts.evidence import DocumentReference, EvidenceFrame, PDFPageText
 
 
 class HttpDocumentPort:
@@ -40,3 +40,13 @@ class HttpDocumentPort:
         return DocumentReference.model_validate(
             self._request("GET", f"/api/evidence/{ir_run_id}")
         )
+
+    def page_tables(self, ir_run_id, page_index, source_snapshot):
+        path = (f"/api/evidence/{quote(ir_run_id, safe='')}/pages/{page_index}/tables"
+                f"?source_snapshot={quote(source_snapshot, safe='')}")
+        try:
+            return [EvidenceFrame.model_validate(frame) for frame in self._request("GET", path)]
+        except requests.HTTPError as exc:
+            if exc.response.status_code not in (404, 409):
+                raise
+            return []
