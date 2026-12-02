@@ -36,9 +36,9 @@ from .ports import DocumentUnavailable, ProviderInterruption
 from .statistics import RunStatistics
 
 
-ENGINE_VERSION = "page-reader-3.13"
+ENGINE_VERSION = "page-reader-3.13.1"
 PAGE_INSTRUCTIONS = """Fill each requested clause independently from the current PDF page. Read the first image when present. Use its text to check spelling and digits. Copy the applicable printed label, period and attributes. Observe which rows and years a footnote covers. Copy the named entity, boundary, method and qualifiers when stated. Omit unknown fields."""
-MEASUREMENT_INSTRUCTIONS = """Read totals and relevant breakdowns across all printed columns, in print order. table_year_headers lists possible native headings; use the heading actually attached to each row, including earlier and first columns. For annual_rows, copy the supplied row_ref with that row. Distinguish repeated labels under separate sites, entities or tables even when the values coincide. Check the printed row context and legend for entity, boundary, method, denominator and actual/target/forecast. Copy only the applicable qualifiers. For a row or series, use the printed row label and put unit, attributes and relation on the item once. measurements lists each printed period's value or explicit missing disclosure. Use overrides only where they apply. Use the preceding_page header only for a visible continuation. Copy the complete printed quantity including about, ~, ≥, range endpoints, multiplier, chemistry and denominator. Keep printed zeros. Skip unexplained blanks, dashes, slash and N/A. A counted Not Disclosed group still has a value. Return explicit numeric roles with code and printed raw_text. A year alone is not a baseline. A target or limit is different when actual results are requested."""
+MEASUREMENT_INSTRUCTIONS = """Read totals and relevant breakdowns across all printed columns, in print order. table_year_headers lists possible native headings; use the heading actually attached to each row, including earlier and first columns. For annual_rows, copy the supplied row_ref with that row. Distinguish repeated labels under separate sites, entities or tables even when the values coincide. Check the printed row context and legend for entity, boundary, method, denominator and actual/target/forecast. Copy only the applicable qualifiers. For a row or series, use the printed row label and put unit, attributes and relation on the item once. measurements lists each printed period's value or explicit missing disclosure. Use overrides only where they apply. Use the preceding_page header only for a visible continuation. Copy the complete printed quantity including about, ~, ≥, range endpoints, multiplier, chemistry and denominator. Keep printed zeros. Skip unexplained blanks, dashes, slash and N/A. A counted Not Disclosed group still has a value. Return explicit numeric roles with code and printed raw_text. In historical performance tables cite the printed heading or row label for actual, distinguish targets, forecasts and restatements by column, and use the printed row label for the clause relation. A year alone establishes neither actual nor baseline. A target or limit is different when actual results are requested."""
 ASSERTION_INSTRUCTIONS = """Use the relevant complete sentence or bullet as value. If stated, copy short phrases for structure.topic (subject matter), structure.subject (actor or object) and structure.action (what happens). Leave the remaining fields out."""
 RELATION_INSTRUCTIONS = """Return compact JSON with items; omit unrelated items and duplicates. Use match, different for a distinct stated meaning or basis, or uncertain, and give a short printed basis in relation_reason for different or uncertain. Scope_ids apply only to matching scopes. For explicit absence write disclosure.state and verbatim disclosure.statement_raw, with the printed row label and affected period. A numbered note in disclosure_text or referenced_disclosure_notes applies only to the row that visibly cites its number and that row's missing period. A slash or other marker with a printed explanation applies to the marked cell. A notes-only page does not disclose an absence across unrelated metrics. If you find no disclosure, omit the item."""
 MISSING_PERIOD_INSTRUCTIONS = """Read only the listed missing_period_rows on this original page. Find the printed row and copy each requested column, including its period, unit and actual qualifiers. Check the native printed_cells hints against the original page. For disclosure_notes copy the applicable numbered statement in disclosure for the marked period. Where slash_legend is specified, read the requested years directly from the image: copy printed numbers (including zero), report '/' only in a cell marked by that legend, and omit blanks. Return the supplied row_ref when present, its printed label, and only the requested periods. Include the printed entity, boundary, method, denominator or value role supported by that row, header or legend."""
@@ -58,6 +58,17 @@ ABSENCE_TEXT = {
     ),
 }
 PAGE_COMMENT = re.compile(r"^\s*(?:on\s+)?(?:this|the)\s+(?:page|report|document|table)\b", re.I)
+DATA_CREDIT = re.compile(
+    r"(?:(?:\b(?:the )?data (?:are |were |is |was )?(?:sourced|obtained|taken) from\b|"
+    r"\bdata source\s*[:：]|(?:数据|數據)(?:来源|來源)(?:于|於|为|為|自|[:：])?)\s*)"
+    r"(?P<source>[^.;,，。；\n]+)", re.I,
+)
+ADMINISTRATIVE_RECORD = re.compile(
+    r"(?:statistics|records) (?:of|from) (?:(?:(?-i:[A-Z\d][\w’'-]*)|the|of|and|&) )*"
+    r"(?:group|company|corporation|department|agency|office|bureau)|"
+    r"(?:internal|administrative|company) records|"
+    r"[\w·]*(?:集团|集團|公司|部门|部門)(?:的)?(?:统计(?:资料|数据|记录)|統計(?:資料|數據|紀錄))", re.I,
+)
 MEASURE_ROLES = tuple(code for code in VALUE_ROLE_CODES if code not in {"unknown", "structure", "context"})
 PERCENT_UNITS = {"percent", "percentage-point"}
 ENERGY_UNITS = {"megajoule", "tonne-coal-equivalent"}
@@ -174,7 +185,10 @@ def _reading_card(clause):
     card["attributes"] = {}
     for name, definition in _reading_fields(clause).items():
         parts = dict.fromkeys((definition.label, definition.reading_instruction or definition.description))
-        card["attributes"][name] = "。".join(part for part in parts if part)
+        instruction = "。".join(part for part in parts if part)
+        if name == "measurement_method":
+            instruction += "。填写该值如何测量或计算；仅说明数据由谁提供的来源注不作为方法。"
+        card["attributes"][name] = instruction
     return card
 
 
@@ -439,6 +453,20 @@ def _unit_scope_difference(printed_unit, canonical_unit, target_dimension=None):
     return ScopeDifference(axis="unit_dimension", reported=actual[0], expected=expected[0], raw_text=printed_unit)
 
 
+def _only_data_credit(method, page_text):
+    """Identify a quoted administrative source that occurs only as a data credit."""
+    wording = quote_key(method)
+
+    def omit_credit(match):
+        source = match["source"].strip()
+        if ADMINISTRATIVE_RECORD.fullmatch(source) and wording in (quote_key(match[0]), quote_key(source)):
+            return ""
+        return match[0]
+
+    remaining = DATA_CREDIT.sub(omit_credit, page_text)
+    return remaining != page_text and wording not in quote_key(remaining)
+
+
 def _bound_attributes(item, clause, row, page_text):
     attributes = item.get("attributes")
     attributes = dict(attributes) if isinstance(attributes, dict) else {}
@@ -446,6 +474,13 @@ def _bound_attributes(item, clause, row, page_text):
     for name, wording in printed.items():
         if not _text(attributes, name):
             attributes[name] = wording
+    method = _text(attributes, "measurement_method")
+    printed_method = printed.get("measurement_method")
+    if method and method != printed_method and _only_data_credit(method, page_text):
+        if printed_method:
+            attributes["measurement_method"] = printed_method
+        else:
+            attributes.pop("measurement_method")
     if not (boundary := printed.get("reporting_boundary")):
         return attributes
     # A named Boundary column can establish an entity type when it explicitly says

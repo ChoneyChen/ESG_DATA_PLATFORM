@@ -141,6 +141,15 @@ def printed_scope_axes(clause, label, attributes):
             reported[axis] = verified
         elif axis in clause.value.fixed_axes:
             unconfirmed.append(axis)
+    # A GHG rule may name complete printed labels sufficient to fill an omitted scope.
+    # Other row labels and attributes keep their existing interpretation.
+    supplied = attributes.get("ghg_scope")
+    if label and "ghg_scope" in clause.attributes and not (isinstance(supplied, str) and supplied.strip()):
+        for rule in clause.reading.rules:
+            scope = rule.params.get("scope")
+            if rule.rule == "ghg_scope" and scope in {"scope_1", "scope_2", "scope_3"} and _match(rule.terms, label):
+                reported.setdefault("ghg_scope", (label, scope))
+                break
     return reported, unconfirmed
 
 

@@ -2,7 +2,7 @@
 from pathlib import Path
 import pytest
 from esg_clauses.repository import ClauseRepository
-from esg_clauses.reading import check_reading
+from esg_clauses.reading import check_reading, printed_scope_axes
 
 
 @pytest.fixture
@@ -95,3 +95,24 @@ def test_parallel_scope_two_methods_keep_the_existing_review_reason(clauses, key
     assert result.ok and result.status == "review"
     assert "scope2_method_ambiguous" in result.flags
     assert "ghg_scope_ambiguous" not in result.flags
+
+
+@pytest.mark.parametrize("label", [
+    "Scope 1: Direct GHG emissions", "Direct (Scope 1) GHG emissions",
+    "Direct greenhouse gas emissions (Scope 1)", "Scope I", "範疇一直接溫室氣體排放量",
+])
+def test_complete_scope_label_supplies_only_the_missing_printed_axis(clauses, label):
+    clause = clauses.get("E1-6_07")
+    assert printed_scope_axes(clause, label, {}) == ({"ghg_scope": (label, "scope_1")}, [])
+    assert printed_scope_axes(clause, label, {"ghg_scope": "group-reported context"}) == ({}, [])
+
+
+@pytest.mark.parametrize("label", [
+    "Total GHG emissions (Scope 1 + Scope 2)", "Scope 1, 2, and 3 emissions",
+    "Net Scope 1 emissions after offsets", "Scope 1 emissions reduction target",
+    "Projected Scope 1 emissions", "Scope 1 greenhouse gas emissions per unit of output",
+    "Scope 2 indirect emissions", "Scope 3 other indirect emissions", "Direct emissions",
+    "Other direct emissions", "範疇一及二排放量", "範疇一碳排放量同比降幅",
+])
+def test_other_labels_do_not_supply_or_require_a_scope(clauses, label):
+    assert printed_scope_axes(clauses.get("E1-6_07"), label, {}) == ({}, [])

@@ -146,7 +146,7 @@
     }
   },
   "blocking_reasons": [],
-  "clause_digest": "a24fe1ca8a0455a6ff1f62f61176e13f727d667e58f4dbb71dbafd9b125b4e40",
+  "clause_digest": "69ffb862171f3f1a29d9dde77683e8599905f937bdf8734d12b54676a5dcdcdc",
   "clause_key": "E1-6_07",
   "data_kind": "quantitative",
   "definition": "范围1温室气体排放总量",
@@ -719,7 +719,13 @@
         "reason": null,
         "rule": "ghg_scope",
         "scope": "text",
-        "terms": [],
+        "terms": [
+          "re:^(?:scope\\s*(?:1|i)|(?:范围|範圍|范畴|範疇)\\s*[1一])$",
+          "re:^(?:(?:total|gross)\\s+)?scope\\s*(?:1|i)\\b\\s*[:：-]?\\s*(?:(?:total|direct)\\s+)?(?:(?:ghg|greenhouse gas)\\s+)?emissions?$",
+          "re:^direct\\s*\\(scope\\s*(?:1|i)\\)\\s*(?:(?:ghg|greenhouse gas)\\s+)?emissions?(?:\\s*[-–]\\s*total)?$",
+          "re:^(?:direct\\s+)?(?:(?:ghg|greenhouse gas)\\s+)?emissions?\\s*\\(scope\\s*(?:1|i)\\)$",
+          "re:^(?:范围|範圍|范畴|範疇)\\s*[1一]\\s*[:：-]?\\s*(?:直接)?(?:温室气体|溫室氣體|碳)?排放(?:总量|總量|量)?$"
+        ],
         "unless_terms": []
       },
       {

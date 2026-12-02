@@ -876,6 +876,41 @@ def test_printed_boundary_cannot_supply_an_unstated_entity_type_or_emission_meth
     assert fact.identity.reporting_entity.raw_text == "First Solar"
 
 
+@pytest.mark.parametrize(("method", "note", "expected"), [
+    ("statistics of Example Group", "Note: The data are sourced from statistics of Example Group; "
+     "2. A slash indicates no statistical summarization.", None),
+    ("Data source: internal records", "Data source: internal records.", None),
+    ("集团统计资料", "数据来源：集团统计资料。第二张表按质量平衡法计算。", None),
+    ("online monitoring", "Data source: internal records; measured using online monitoring.", "online monitoring"),
+    ("statistics of Example Group using gravimetry", "Data source: statistics of Example Group using gravimetry.",
+     "statistics of Example Group using gravimetry"),
+    ("statistics of Example Group with gravimetry at Another Group",
+     "Data source: statistics of Example Group with gravimetry at Another Group.",
+     "statistics of Example Group with gravimetry at Another Group"),
+    ("internal records", "Data source: internal records.\nCollection method: internal records.", "internal records"),
+])
+def test_method_distinguishes_administrative_source_from_measurement(documents, repository, method, note, expected):
+    from esg_extraction.pipeline.engine import _fact
+
+    item = dict(label="Ammonia Nitrogen", value="53,072", unit="Tons", period="2021", relation="match",
+                attributes={"measurement_method": method})
+    fact, link = _fact(documents.document("ir-example"), repository.get("E2-4_03"), 31, item, True, note)
+    assert fact.identity.measurement_method.raw_text == expected
+    assert fact.value.value_raw == "53,072" and link.match == "match"
+
+
+def test_method_column_supplies_the_method_when_the_transcription_copied_a_source_credit(documents, repository):
+    from esg_extraction.pipeline.engine import _fact
+
+    item = dict(label="Ammonia Nitrogen", value="53,072", period="2021",
+                attributes={"measurement_method": "statistics of Example Group"})
+    row = {"row_ref":"ammonia/3", "label":item["label"], "printed_cells":{"2021":"53,072"},
+           "reported_context":{"measurement_method":"Spectrophotometry"}}
+    fact, _ = _fact(documents.document("ir-example"), repository.get("E2-4_03"), 31, item, True,
+                    "Data source: statistics of Example Group.", row)
+    assert fact.identity.measurement_method.raw_text == "Spectrophotometry"
+
+
 def test_repair_requests_only_the_omitted_footnoted_cell():
     from esg_extraction.pipeline.engine import _period_repair_items
     from esg_extraction.pipeline.page_reading import AnnualPage, missing_annual_periods
