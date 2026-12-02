@@ -1,6 +1,13 @@
 // Product persistence owns transactions; interpretation is the database SDK's deterministic compiler.
 import {digest,fault,cursorAfter,encodeCursor} from '../runtime/canonical.mjs';
 
+export const publicationOrderPermits=(newYear,oldYear)=>`((${newYear})::integer >= (${oldYear})::integer) IS NOT FALSE`;
+export const effectiveRestatements=`SELECT r.link_id,r.newer_observation_id,r.older_observation_id
+  FROM esg.capture_restatements r
+  JOIN esg.capture_observations n ON n.observation_id=r.newer_observation_id
+  JOIN esg.capture_observations o ON o.observation_id=r.older_observation_id
+  WHERE ${publicationOrderPermits("n.record #>> '{source,publication_year}'","o.record #>> '{source,publication_year}'")}`;
+
 export async function projectionInput(db,{export_id}) {
   const source=(await db.query('SELECT export_id,input_digest,manifest,coverage FROM esg.capture_exports WHERE export_id=$1',[export_id])).rows[0];
   if(!source)throw fault('not_found','Capture export does not exist');
@@ -90,7 +97,7 @@ export async function productInput(db,{projection_ids}) {
     AND NOT EXISTS(SELECT 1 FROM esg.capture_projection_archives a WHERE a.projection_id=p.projection_id) ORDER BY projection_id`,[ids])).rows;
   if(projections.length!==ids.length)throw fault('not_found','A projection was removed or does not exist');
   const observations=(await db.query('SELECT DISTINCT o.observation_id,o.record FROM esg.capture_observations o JOIN esg.capture_projection_members m USING(observation_id) WHERE m.projection_id=ANY($1) ORDER BY o.observation_id',[ids])).rows.map(row=>row.record);
-  const links=(await db.query(`SELECT link_id,newer_observation_id,older_observation_id FROM esg.capture_restatements
+  const links=(await db.query(`SELECT * FROM (${effectiveRestatements}) active
     WHERE newer_observation_id=ANY($1) AND older_observation_id=ANY($1) ORDER BY link_id`,[observations.map(row=>row.observation_id)])).rows;
   return {projections,observations,links};
 }

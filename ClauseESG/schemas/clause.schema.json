@@ -39,7 +39,18 @@
         },
         "printed_scope_vocabulary": {
           "additionalProperties": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            ]
           },
           "title": "Printed Scope Vocabulary",
           "type": "object"

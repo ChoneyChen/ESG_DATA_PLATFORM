@@ -14,6 +14,9 @@
       ],
       "description": null,
       "label": "聚合角色",
+      "printed_scope_vocabulary": {
+        "change": "printed_change_amount"
+      },
       "reading_instruction": "只由明确的总量/小计/分项/占比/强度文字识别。业务、场址或地区名称本身不证明其为分项。",
       "source": "identity",
       "vocabulary": []
@@ -217,7 +220,7 @@
     }
   },
   "blocking_reasons": [],
-  "clause_digest": "4e3cdfdabe8dbd343cf3b04eee509dc128d367b28d1275ad13a667883c0fd745",
+  "clause_digest": "be56cd826768a1c8493c3d95eda10737100a332136417f51c07e7a951823b191",
   "clause_key": "E1-5_05",
   "data_kind": "quantitative",
   "definition": "可再生能源消费总量",
@@ -793,7 +796,8 @@
     "instructions": [
       "可再生能源消费总量",
       "只把实际可再生能源消费纳入目标。先阅读对应行名和脚注。若清洁能源的有效脚注明确包括天然气或其他化石能源，将该合计保留为 different，即使其中还包含光伏发电。没有组成说明的泛称清洁能源保留为 uncertain。",
-      "只把实际可再生能源作为目标。清洁能源、非化石能源、天然气不自动等于可再生能源。明确标为non-renewable或包含天然气/化石燃料的混合清洁能源，不标为可再生消费或比例；实际含义不明时保留未决，不能用目标代填。"
+      "只把实际可再生能源作为目标。清洁能源、非化石能源、天然气不自动等于可再生能源。明确标为non-renewable或包含天然气/化石燃料的混合清洁能源，不标为可再生消费或比例；实际含义不明时保留未决，不能用目标代填。",
+      "逐个量值分清年度实际用量与同比增减量。增加了、减少了或 increased by 后面的用量填为实际增减额（aggregation_role=change），与年度总量分别保留。增加到、下降至或 increased to 后面的数值是变化后的用量。"
     ],
     "operator": "numeric_label",
     "rules": [
@@ -1017,6 +1021,11 @@
         "其它",
         "re:^other\\b",
         "others"
+      ],
+      "printed_change_amount": [
+        "re:\\b(?:increased|decreased|rose|fell|grew|dropped|declined|reduced)\\s+by\\s*[:：]?\\s*$",
+        "re:\\b(?:an?\\s+)?(?:increase|decrease|reduction|rise|fall|growth|decline)\\s+of\\s*[:：]?\\s*$",
+        "re:(?:同比|较上年|比上年)?(?:增加|减少|上升|下降|增长|降低)(?:额|量|了)?\\s*[:：]?\\s*$"
       ],
       "purchase_terms": [
         "采购",

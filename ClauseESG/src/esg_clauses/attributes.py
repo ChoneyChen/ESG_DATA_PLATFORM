@@ -1,5 +1,5 @@
 """One clause-owned definition per reported attribute, independent of display columns."""
-from typing import Literal
+from typing import Annotated, Literal
 import re
 from pydantic import Field, field_validator, model_serializer
 from .base import StrictModel
@@ -14,7 +14,7 @@ class AttributeDefinition(StrictModel):
     vocabulary: list[VocabularyEntry] = Field(default_factory=list)
     context_terms: list[str] = Field(default_factory=list)
     context_levels: list[Literal["local", "report"]] = Field(default_factory=lambda: ["local", "report"])
-    printed_scope_vocabulary: dict[str, str] = Field(default_factory=dict)
+    printed_scope_vocabulary: dict[str, str | Annotated[list[str], Field(min_length=1)]] = Field(default_factory=dict)
     value_pattern: str | None = Field(default=None, min_length=1, max_length=1000)
 
     @field_validator("value_pattern")
@@ -44,6 +44,10 @@ class AttributeDefinition(StrictModel):
         if isinstance(value, list):
             return bool(value) and all(self.accepts_value(item) for item in value)
         return isinstance(value, str) and re.fullmatch(self.value_pattern, value) is not None
+
+    def printed_groups(self, code):
+        groups = self.printed_scope_vocabulary[code]
+        return [groups] if isinstance(groups, str) else groups
 
     def classify(self, reported):
         return category_match(self.vocabulary, reported)

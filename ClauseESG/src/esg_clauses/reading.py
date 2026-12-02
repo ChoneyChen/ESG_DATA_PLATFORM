@@ -132,14 +132,17 @@ def printed_scope_axes(clause, label, attributes):
         for words in (label, attributes.get(axis)):
             if not isinstance(words, str) or not words.strip():
                 continue
-            codes = [code for code, name in terms.items() if _match(_vocab(clause.reading, name), words)]
+            codes = [code for code in terms if any(
+                _match(_vocab(clause.reading, name), words) for name in attribute.printed_groups(code))]
             if codes:
                 if len(codes) == 1:
                     verified = (words, codes[0])
                 break
         if verified:
             reported[axis] = verified
-        elif axis in clause.value.fixed_axes:
+        # A vocabulary that only names alternatives can identify a conflict.
+        # Only require confirmation when it also defines how to identify the target.
+        elif clause.value.fixed_axes.get(axis) in terms:
             unconfirmed.append(axis)
     # A GHG rule may name complete printed labels sufficient to fill an omitted scope.
     # Other row labels and attributes keep their existing interpretation.

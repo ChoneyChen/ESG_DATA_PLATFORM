@@ -198,6 +198,34 @@ def test_both_kinds_share_one_backbone(documents,repository,tmp_path):
     assert periods == {"2024", "2025"}
 
 
+@pytest.mark.parametrize(("label", "amount", "expected_relation"), [
+    ("The total use of renewable energy across all bases of the Group increased by", "1,771,692.9", "different"),
+    ("可再生能源用量同比增加了", "25", "different"),
+    ("Total energy consumption from renewable sources", "4,512,836", "match"),
+    ("Renewable energy consumption increased to", "60", "match"),
+    ("可再生能源用量由40上升至", "60", "match"),
+    ("Renewable energy consumption increased by 20 MWh to", "60", "match"),
+])
+def test_renewable_consumption_identifies_the_measured_change(documents, repository, label, amount, expected_relation):
+    from esg_extraction.pipeline.engine import _fact
+
+    clause = repository.get("E1-5_05")
+    row = {"value": amount, "label": label, "unit": "MWh", "period": "2025", "relation": "match",
+           "attributes": {"aggregation_role": "total"}, "scope_ids": [clause.output_scopes[0].scope_id],
+           "value_role": {"code": "actual", "raw_text": "In 2025"}}
+    fact, mapping = _fact(documents.document("ir-example"), clause, 64, row, True)
+    assert (fact.value.value_raw, fact.identity.value_role.value, mapping.match) == (amount, "actual", expected_relation)
+    if expected_relation == "different":
+        difference, = mapping.scope_differences
+        assert (difference.axis, difference.reported, difference.expected, difference.raw_text) == (
+            "aggregation_role", "change", "total", label)
+        assert fact.identity.aggregation_role.value == "change"
+        assert mapping.scope_ids == []
+    else:
+        assert fact.identity.aggregation_role.value == "total"
+        assert mapping.scope_ids == row["scope_ids"]
+
+
 def test_reported_rate_multiplier_retains_printed_value_in_the_distinct_scope(documents, repository):
     from esg_extraction.pipeline.engine import _fact
 

@@ -82,8 +82,9 @@ def _has_applicable_scope(fact, period, contract, mapping):
     return False
 
 
-def source_measure(fact):
-    label = " ".join(unicodedata.normalize("NFKC", fact.source_row_label or "").split())
+def source_measure(fact, *, row_label=None):
+    label = fact.source_row_label if row_label is None else row_label
+    label = " ".join(unicodedata.normalize("NFKC", label or "").split())
     if fact.value.kind != "quantitative":
         return [label.casefold(), "statement"]
     unit = standard_unit(fact.value.unit_raw)

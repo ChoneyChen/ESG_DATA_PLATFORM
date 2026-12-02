@@ -861,7 +861,7 @@
       "title": "核能占能源消费总量的比例"
     },
     {
-      "clause_digest": "4e3cdfdabe8dbd343cf3b04eee509dc128d367b28d1275ad13a667883c0fd745",
+      "clause_digest": "be56cd826768a1c8493c3d95eda10737100a332136417f51c07e7a951823b191",
       "clause_key": "E1-5_05",
       "data_kind": "quantitative",
       "entry_kind": "value",
@@ -3451,7 +3451,7 @@
       "title": "其他口径的水强度"
     },
     {
-      "clause_digest": "d992d8cb1f8f8bcfe9a27435d1be967f4d462d55f1872d0bbebba28fcf4c8330",
+      "clause_digest": "a195448697a7fde225f4fac8d86acec20f246e9237faa41f5ccb75a66d5ce8c0",
       "clause_key": "E3-4_11",
       "data_kind": "quantitative",
       "entry_kind": "value",

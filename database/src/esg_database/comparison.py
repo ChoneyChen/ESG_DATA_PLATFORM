@@ -1,6 +1,8 @@
 """Pairwise quantitative study decisions for immutable observations."""
+import re
 from decimal import Decimal
 
+from esg_data.literals import strip_text_footnotes
 from esg_data.quantities import standard_unit
 from esg_data.units import is_unit_expression
 
@@ -23,6 +25,19 @@ def known_coordinates(row):
     fields = {key: getattr(row.identity, key) for key in type(row.identity).model_fields if key != "dimensions"}
     fields.update(row.identity.dimensions)
     return {key: field.value for key, field in fields.items() if field.state in {"stated", "inherited"}}
+
+
+def _study_coordinates(row):
+    coordinates = known_coordinates(row)
+    boundary = coordinates.get("reporting_boundary")
+    if isinstance(boundary, str):
+        # An optional serial comma in a list of bare members does not change coverage.
+        # Preserve punctuation inside qualifications, names and numerical thresholds.
+        boundary = " ".join(boundary.split())
+        coordinates["reporting_boundary"] = re.sub(
+            r"^([\w&-]+(?:, [\w&-]+)+), and ([\w&-]+)$", r"\1 and \2", boundary
+        )
+    return coordinates
 
 
 def measurement_unit(row):
@@ -57,6 +72,22 @@ def _shared_printed_unit(left, right):
     return any((item.page_index, item.row_id) in left_rows for item in right.evidence if item.role == "value")
 
 
+def _disclosure_measure(row):
+    label = (row.source_row_label or "").strip()
+    stem = strip_text_footnotes(label)
+    marker = label[len(stem):] if label.startswith(stem) else ""
+    # Squared and cubed notation remains meaningful even for unregistered units.
+    if marker and marker not in {"²", "³"}:
+        word = stem.rpartition(" ")[-1]
+        # The report's stated dimension independently names the unmarked row.
+        # Preserve formula subscripts, powers of units and unconfirmed numbers.
+        if word == word.lower() and not is_unit_expression(word):
+            if any(field.state in {"stated", "inherited"} and field.value == stem
+                   for field in row.identity.dimensions.values()):
+                return source_measure(row, row_label=stem)
+    return source_measure(row)
+
+
 def _repeat_disclosure(left, right, required_axes):
     reasons = []
     if issuer_relation(left, right) != "same" or not left.source.pdf_sha256 or not right.source.pdf_sha256:
@@ -81,11 +112,11 @@ def _repeat_disclosure(left, right, required_axes):
                     break
         else:
             reasons.append("normalized_unit_differs_or_unavailable")
-        if not left.source_row_label or source_measure(left) != source_measure(right):
+        if not left.source_row_label or _disclosure_measure(left) != _disclosure_measure(right):
             reasons.append("printed_row_or_comparator_differs")
     else:
         reasons.append("quantitative_measurement_unavailable")
-    a, b = known_coordinates(left), known_coordinates(right)
+    a, b = _study_coordinates(left), _study_coordinates(right)
     for axis in sorted((a.keys() & b.keys()) - {"reporting_period"}):
         if a[axis] != b[axis]:
             reasons.append("identity_differs:" + axis)
@@ -138,7 +169,7 @@ def compare_study(left, right, design, contract, required_axes=(), *, right_cont
         reasons.append("comparator_differs")
     issuer = issuer_relation(left, right)
     same_period = period_coordinate(left.period) == period_coordinate(right.period)
-    a, b = known_coordinates(left), known_coordinates(right)
+    a, b = _study_coordinates(left), _study_coordinates(right)
     contract = contract or {}
     axes = set(contract.get("purposes", {}).get("comparison", {}).get("required_axes", ()))
     axes.update({"reporting_entity", "reporting_boundary", "value_role", *required_axes})

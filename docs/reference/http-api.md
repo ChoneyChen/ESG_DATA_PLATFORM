@@ -39,7 +39,7 @@ Console静态服务的同源代理`/document`、`/extraction`、`/database`见[�
 
 | 方法与路径 | 参数（含请求模型） | 返回模型 | 实现 |
 |---|---|---|---|
-| `GET /health` | `` | `见实现` | [health](../../database/src/esg_database/api.py#L41) |
+| `GET /health` | `` | `见实现` | [health](../../database/src/esg_database/api.py#L43) |
 | `GET /v1/datasets` | `limit: int=Query(100, ge=1, le=1000), cursor: str &#124; None=Query(None, max_length=4096), export_id: str &#124; None=Query(None, max_length=160)` | `DatasetPage` | [internal_datasets](../../database/src/esg_database/products_api.py#L122) |
 | `POST /v1/datasets` | `body: PublishRequest, http: Request` | `DatasetVersion` | [publish](../../database/src/esg_database/products_api.py#L114) |
 | `POST /v1/datasets/preview` | `body: DatasetRequest, http: Request` | `DatasetPreview` | [preview](../../database/src/esg_database/products_api.py#L100) |
@@ -48,12 +48,12 @@ Console静态服务的同源代理`/document`、`/extraction`、`/database`见[�
 | `GET /v1/datasets/{dataset_version_id}/export` | `dataset_version_id: str, format: str=Query('csv', pattern='^(csv&#124;parquet)$'), period: str &#124; None=Query(None, max_length=160), clause_key: str &#124; None=Query(None, max_length=160)` | `见实现` | [export_internal_dataset](../../database/src/esg_database/products_api.py#L135) |
 | `GET /v1/datasets/{dataset_version_id}/observations` | `dataset_version_id: str, limit: int=Query(200, ge=1, le=1000), cursor: str &#124; None=Query(None, max_length=4096), period: str &#124; None=Query(None, max_length=160), clause_key: str &#124; None=Query(None, max_length=160)` | `ObservationPage` | [internal_observations](../../database/src/esg_database/products_api.py#L130) |
 | `POST /v1/datasets/{dataset_version_id}/withdraw` | `dataset_version_id: str, body: WithdrawalRequest, http: Request` | `DatasetVersion` | [withdraw](../../database/src/esg_database/products_api.py#L140) |
-| `POST /v1/ingestion/exports` | `request: Request` | `IngestionReceipt` | [ingest](../../database/src/esg_database/api.py#L51) |
-| `GET /v1/ingestion/exports/{export_id}/facts` | `export_id: str, limit: int=Query(200, ge=1, le=1000), cursor: str &#124; None=Query(None, max_length=2048), period: str &#124; None=Query(None, max_length=160), clause_key: str &#124; None=Query(None, max_length=160), relation: str &#124; None=Query(None, pattern='^(match&#124;different&#124;uncertain)$')` | `CaptureFactPage` | [facts](../../database/src/esg_database/api.py#L80) |
+| `POST /v1/ingestion/exports` | `request: Request` | `IngestionReceipt` | [ingest](../../database/src/esg_database/api.py#L53) |
+| `GET /v1/ingestion/exports/{export_id}/facts` | `export_id: str, limit: int=Query(200, ge=1, le=1000), cursor: str &#124; None=Query(None, max_length=2048), period: str &#124; None=Query(None, max_length=160), clause_key: str &#124; None=Query(None, max_length=160), relation: str &#124; None=Query(None, pattern='^(match&#124;different&#124;uncertain)$')` | `CaptureFactPage` | [facts](../../database/src/esg_database/api.py#L82) |
 | `GET /v1/ingestion/exports/{export_id}/products` | `export_id: str` | `CaptureProductState` | [capture_products](../../database/src/esg_database/products_api.py#L53) |
 | `GET /v1/ingestion/exports/{export_id}/projection` | `export_id: str` | `ProjectionStatus` | [projection](../../database/src/esg_database/products_api.py#L49) |
 | `POST /v1/ingestion/exports/{export_id}/projection` | `export_id: str, http: Request` | `ProjectionStatus` | [retry_projection](../../database/src/esg_database/products_api.py#L57) |
-| `GET /v1/ingestion/receipts/{export_id}` | `export_id: str` | `IngestionReceipt` | [receipt](../../database/src/esg_database/api.py#L70) |
+| `GET /v1/ingestion/receipts/{export_id}` | `export_id: str` | `IngestionReceipt` | [receipt](../../database/src/esg_database/api.py#L72) |
 | `GET /v1/projections` | `limit: int=Query(100, ge=1, le=1000), cursor: str &#124; None=Query(None, max_length=4096), archived: bool=False` | `ProjectionPage` | [projections](../../database/src/esg_database/products_api.py#L68) |
 | `POST /v1/projections/archive` | `body: ProjectionSelection, http: Request` | `ProjectionCleanupResult` | [archive_projections](../../database/src/esg_database/products_api.py#L72) |
 | `POST /v1/projections/purge` | `body: ProjectionSelection, http: Request` | `ProjectionPurgeResult` | [purge_projections](../../database/src/esg_database/products_api.py#L80) |

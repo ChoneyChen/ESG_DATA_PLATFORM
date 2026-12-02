@@ -182,15 +182,35 @@ def test_latest_report_and_explicit_restated_policy_are_versioned_and_do_not_ove
     assert not response.json()["comparable"] and "different_issuers_unconfirmed" in response.json()["reasons"]
     request, previous = preview(client, ids, "prefer_explicit_restated")
     link = {"newer_observation_id":by_source["newer"]["observation_id"],"older_observation_id":by_source["older"]["observation_id"],"reason":"Reviewed synthetic correction"}
+    reversed_link = {"newer_observation_id":link["older_observation_id"],"older_observation_id":link["newer_observation_id"],"reason":"Earlier publication claimed as correction"}
+    reversed_response = client.post("/v1/restatements", json=reversed_link)
+    assert reversed_response.status_code == 422
+    assert reversed_response.json()["detail"] == "restatement_publication_order_conflict"
+    assert preview(client, ids, "prefer_explicit_restated")[1] == previous
     response = client.post("/v1/restatements", json=link)
     assert response.status_code == 200, response.text
+    retry = client.post("/v1/restatements", json={**link, "reason":"Changed on retry"})
+    assert retry.status_code == 200 and retry.json() == response.json()
     stale = client.post("/v1/datasets", json={**request,"preview_digest":previous["preview_digest"],"reason":"stale preview"})
     assert stale.status_code == 409
     _, revised = preview(client, ids, "prefer_explicit_restated")
     assert revised["selected"] == 1
     assert client.get("/v2/datasets/"+frozen["dataset_version_id"]+"/observations").json()["total"] == 2
-    cycle = client.post("/v1/restatements", json={"newer_observation_id":link["older_observation_id"],"older_observation_id":link["newer_observation_id"],"reason":"must refuse cycle"})
-    assert cycle.status_code == 409
+    cycle = client.post("/v1/restatements", json=reversed_link)
+    assert cycle.status_code == 409 and cycle.json()["detail"] == "restatement_cycle"
+
+
+@pytest.mark.parametrize(("new_year", "old_year"), [(2025, 2025), (None, 2025), (2025, None)])
+def test_explicit_restatement_when_publication_order_is_unknown(system, new_year, old_year):
+    client, bridge = system
+    ids = []
+    for source, year in (("correction", new_year), ("original", old_year)):
+        _, projection = receive(client, bridge, source=source, known=True, publication=year, periods=("2023",))
+        records = client.get(f"/v1/projections/{projection['projection_id']}/observations").json()["items"]
+        ids.append(records[0]["observation_id"])
+    response = client.post("/v1/restatements", json={
+        "newer_observation_id":ids[0], "older_observation_id":ids[1], "reason":"Explicitly reviewed order"})
+    assert response.status_code == 200, response.text
 
 
 def test_study_axes_use_frozen_definition_and_scope_without_promoting_every_optional_field(system):
@@ -203,6 +223,7 @@ def test_study_axes_use_frozen_definition_and_scope_without_promoting_every_opti
     defn = {"purposes":{"comparison":{"required_axes":["pollutant"]}}}
     first["identity"]["dimensions"]["pollutant"] = field("COD").model_dump(mode="json")
     first["identity"]["entity_aggregation_role"] = field("group").model_dump(mode="json")
+    first["identity"]["reporting_boundary"] = field("Manufacturing, Recycling, and R&D").model_dump(mode="json")
     left = Observation.model_validate(first)
     right = left.model_copy(deep=True).model_dump(mode="json")
     right["observation_id"] = "second"
@@ -213,6 +234,11 @@ def test_study_axes_use_frozen_definition_and_scope_without_promoting_every_opti
     def compare(*axes):
         return compare_study(left, Observation.model_validate(right), "cross_company", defn, axes)
     assert compare().comparable and compare().normalized_unit == "tonne"
+    right["identity"]["reporting_boundary"] = field("Manufacturing, Recycling and R&D").model_dump(mode="json")
+    assert compare().comparable
+    right["identity"]["reporting_boundary"] = field("Manufacturing and Recycling").model_dump(mode="json")
+    assert "identity_differs:reporting_boundary" in compare().reasons
+    right["identity"]["reporting_boundary"] = left.identity.reporting_boundary.model_dump(mode="json")
     right["clause_digest"] = "new-reading-hints"
     old_contract = {**defn,"reading":{"vocabulary":{"unit_terms":["tonne"]}}}
     new_contract = {**defn,"reading":{"vocabulary":{"unit_terms":["tonne"],"annual_read_labels":["printed COD"]}}}
@@ -231,6 +257,33 @@ def test_study_axes_use_frozen_definition_and_scope_without_promoting_every_opti
     assert {"identity_unconfirmed:denominator","identity_differs:value_role"} <= set(compare().reasons)
     right["value"]["value_numeric"] = None
     assert "right:quantitative_measurement_unavailable" in compare().reasons
+
+
+def test_repeated_disclosure_uses_corroborated_row_notes_without_changing_source_identity(system):
+    from esg_database.comparison import compare_study
+    from esg_database.products_contracts import Observation
+    from esg_database.projection import source_measure
+
+    client, bridge = system
+    _, projection = receive(client, bridge, known=True, periods=("2023",))
+    raw, = client.get(f"/v1/projections/{projection['projection_id']}/observations").json()["items"]
+    def row(label, source, dimension):
+        return Observation.model_validate({**raw, "observation_id":source, "source_row_label":label,
+            "source":{**raw["source"], "pdf_sha256":sha256(source.encode()).hexdigest()},
+            "identity":{**raw["identity"], "dimensions":{"pollutant":field(dimension)} if dimension else {}}})
+
+    label = "Other standard air emissions"
+    original = row(label, "2024 report", label)
+    annotated = row(label+"⁶", "2023 report", label)
+    def candidate(left, right):
+        return compare_study(left, right, "same_company_disclosure", {}).duplicate_candidate
+
+    assert candidate(original, annotated)
+    assert source_measure(original) != source_measure(annotated)
+    assert not candidate(original, row(label+"⁶", "2023 report", None))
+    assert not candidate(original, row("Other air pollutants", "2023 report", "Other air pollutants"))
+    for a, b in (("Nitrogen dioxide NO₂", "Nitrogen dioxide NO"), ("Airborne area cm²", "Airborne area cm")):
+        assert not candidate(row(a, "2024 report", b), row(b, "2023 report", b))
 
 
 def test_missing_historical_coverage_does_not_fabricate_read_completion():

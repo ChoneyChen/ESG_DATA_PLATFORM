@@ -5,6 +5,9 @@ import {applyCaptureSchema,captureSchemaStatus} from '../runtime/schema.mjs';
 import {ingestExport} from '../queries/ingestion.mjs';
 import {databaseDataDir} from '../runtime/connection.mjs';
 import {readFile} from 'node:fs/promises';
+import {productInput} from '../queries/capture_products.mjs';
+import {recordRestatement,restatementInput} from '../queries/capture_publication.mjs';
+import {digest} from '../runtime/canonical.mjs';
 
 test('capture initializes without any dictionary or legacy publication tables',async()=>{
   const db=await PGlite.create();
@@ -25,6 +28,34 @@ test('capture initializes without any dictionary or legacy publication tables',a
 test('capture configuration never inherits a legacy publication data directory',()=>{
   const selected=databaseDataDir({ESG_DATABASE_PROFILE:'capture',ESG_DATA_ROOT:'/new/data',PLATESG_DATA_DIR:'/legacy/data'});
   assert.equal(selected,'/new/data/databases/capture');
+});
+
+test('a historical reversed link remains replayable while only valid links affect current selection and cycles',async()=>{
+  const db=await PGlite.create();
+  try {
+    await applyCaptureSchema(db);
+    await db.exec(`INSERT INTO esg.capture_exports(export_id,input_digest,manifest,receipt,coverage,diagnostics)
+      VALUES('export','input','{}','{}','[]','[]');
+      INSERT INTO esg.capture_projections(projection_id,export_id,input_digest,transform_version,content_digest,summary)
+      VALUES('projection','export','input','transform','content','{}');`);
+    for(const [id,year] of [['earlier',2025],['later',2026]]){
+      await db.query(`INSERT INTO esg.captured_facts(source_fact_id,source_anchor_id,document_id,ir_run_id,ir_revision,kind,value_raw,record_digest,record)
+        VALUES($1,$1,$1,'ir',1,'quantitative','4','digest','{}')`,[id]);
+      await db.query(`INSERT INTO esg.capture_observations(observation_id,source_fact_id,occurrence_id,relation,record)
+        VALUES($1,$1,$1,'match',$2::jsonb)`,[id,JSON.stringify({observation_id:id,source:{publication_year:year}})]);
+      await db.query("INSERT INTO esg.capture_projection_members VALUES('projection',$1)",[id]);
+    }
+    const reversed={newer_observation_id:'earlier',older_observation_id:'later',reason:'retry',actor:'new operator'};
+    const correct={...reversed,newer_observation_id:'later',older_observation_id:'earlier'};
+    const legacyId='restatement-'+digest(['earlier','later']);
+    await db.query("INSERT INTO esg.capture_restatements(link_id,newer_observation_id,older_observation_id,reason,actor) VALUES($1,'earlier','later','original reason','original operator')",[legacyId]);
+    const selectedLinks=async()=>(await productInput(db,{projection_ids:['projection']})).links;
+    assert.deepEqual(await selectedLinks(),[]);
+    const stored=await recordRestatement(db,{...correct,expected_records:await restatementInput(db,correct)});
+    assert.deepEqual((await selectedLinks()).map(row=>row.link_id),[stored.link_id]);
+    const replay=await recordRestatement(db,{...reversed,expected_records:await restatementInput(db,reversed)});
+    assert.deepEqual([replay.link_id,replay.reason,replay.actor],[legacyId,'original reason','original operator']);
+  } finally {await db.close();}
 });
 
 test('unmanaged previous tables cannot silently activate as a current database',async()=>{

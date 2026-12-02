@@ -170,3 +170,49 @@ def test_water_risk_volume_is_bound_to_the_printed_scope(documents, repository, 
     assert (field.value if field else None) == scope
     if "water_risk_class" in attributes:
         assert fact.identity.dimensions["water_risk_class"].raw_text == attributes["water_risk_class"]
+
+
+@pytest.mark.parametrize("label,attributes,expected", [
+    ("Water withdrawals - Solar - Wafer", {}, "wafer"),
+    ("Water withdrawals - Wafer", {}, "wafer"),
+    ("Water withdrawals - Cell", {}, "cell"),
+    ("取水量 - 光伏组件", {}, "module"),
+    ("Water withdrawals - Total", {}, None),
+    ("Total withdrawals for cell and module manufacturing", {}, None),
+    ("Water withdrawals - Specialty glass", {"production_stage": "Specialty glass"}, "Specialty glass"),
+])
+def test_water_withdrawals_keep_the_reported_production_stage(documents, repository, label, attributes, expected):
+    from esg_extraction.pipeline.engine import _fact
+
+    clause = repository.get("E3-4_11")
+    fact, mapping = _fact(documents.document("ir-example"), clause, 0, {
+        "label":label, "value":"1,429", "unit":"thousand m³", "period":"2017", "attributes":attributes,
+        "relation":"match", "scope_ids":[clause.output_scopes[0].scope_id],
+    }, True)
+    stage = fact.identity.dimensions.get("production_stage")
+    assert (stage.value if stage else None) == expected
+    if stage:
+        assert stage.raw_text == attributes.get("production_stage", label)
+    assert fact.source_row_label == label and fact.value.value_raw == "1,429"
+    if expected in {"wafer", "cell", "module"}:
+        assert fact.identity.aggregation_role.value == "member"
+        assert mapping.match == "different" and not mapping.scope_ids
+        assert [(v.axis, v.reported, v.expected) for v in mapping.scope_differences] == [("aggregation_role", "member", "total")]
+
+
+@pytest.mark.parametrize("label,reported,role,relation", [
+    ("Total water withdrawals", "total", "total", "match"),
+    ("Regional water withdrawals", "breakdown", "member", "different"),
+    ("地方取水量", None, None, "match"),
+])
+def test_withdrawal_aggregation_uses_the_stated_role(documents, repository, label, reported, role, relation):
+    from esg_extraction.pipeline.engine import _fact
+
+    clause = repository.get("E3-4_11")
+    fact, link = _fact(documents.document("ir-example"), clause, 0, {
+        "label":label, "value":"8,418", "unit":"thousand m³", "period":"2020",
+        "attributes":{"aggregation_role":reported} if reported else {},
+        "relation":"match", "scope_ids":[clause.output_scopes[0].scope_id],
+    }, True)
+    assert fact.identity.aggregation_role.value == role and link.match == relation
+    assert bool(link.scope_ids) == (relation == "match")

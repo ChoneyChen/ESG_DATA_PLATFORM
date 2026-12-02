@@ -1,6 +1,6 @@
 // Explicit, immutable publication membership. Withdrawal changes visibility, never facts.
 import {digest,canonical,fault,cursorAfter,encodeCursor} from '../runtime/canonical.mjs';
-import {productInput} from './capture_products.mjs';
+import {productInput,effectiveRestatements,publicationOrderPermits} from './capture_products.mjs';
 
 const version=row=>({schema_version:'capture-dataset-version-1.0',dataset_version_id:row.dataset_version_id,
   title:row.title,content_digest:row.content_digest,policy:row.policy,state:row.state,revision:row.revision,
@@ -80,15 +80,20 @@ export async function recordRestatement(db,request) {
       WHERE m.observation_id=ANY($1) ORDER BY p.projection_id FOR UPDATE OF p`,[[newer,older]]);
     const actual=await restatementInput(tx,request);
     if(canonical(actual)!==canonical(expected_records))throw fault('restatement_source_changed','Observation source differs');
-    const cycle=(await tx.query(`WITH RECURSIVE successors(id) AS (
-      SELECT newer_observation_id FROM esg.capture_restatements WHERE older_observation_id=$1
-      UNION SELECT r.newer_observation_id FROM esg.capture_restatements r JOIN successors s ON r.older_observation_id=s.id)
-      SELECT 1 FROM successors WHERE id=$2`,[newer,older])).rows.length;
-    if(cycle||newer===older)throw fault('restatement_cycle','Replacement relationships cannot cycle');
     const link='restatement-'+digest([newer,older]);
+    const readLink='SELECT link_id,newer_observation_id,older_observation_id,reason,actor FROM esg.capture_restatements WHERE link_id=$1';
+    const existing=(await tx.query(readLink,[link])).rows[0];
+    if(existing)return existing;
+    const check=(await tx.query(`WITH RECURSIVE active AS NOT MATERIALIZED (${effectiveRestatements}), successors(id) AS (
+      SELECT newer_observation_id FROM active WHERE older_observation_id=$1
+      UNION SELECT r.newer_observation_id FROM active r JOIN successors s ON r.older_observation_id=s.id)
+      SELECT EXISTS(SELECT 1 FROM successors WHERE id=$2) AS cycle, ${publicationOrderPermits('$3','$4')} AS ordered`,
+      [newer,older,actual.newer.source.publication_year??null,actual.older.source.publication_year??null])).rows[0];
+    if(check.cycle||newer===older)throw fault('restatement_cycle','Replacement relationships cannot cycle');
+    if(!check.ordered)throw fault('restatement_publication_order_conflict','The replacing observation comes from an earlier publication');
     await tx.query(`INSERT INTO esg.capture_restatements(link_id,newer_observation_id,older_observation_id,reason,actor)
       VALUES($1,$2,$3,$4,$5) ON CONFLICT(newer_observation_id,older_observation_id) DO NOTHING`,[link,newer,older,reason,actor]);
-    return (await tx.query('SELECT link_id,newer_observation_id,older_observation_id,reason,actor FROM esg.capture_restatements WHERE link_id=$1',[link])).rows[0];
+    return (await tx.query(readLink,[link])).rows[0];
   });
 }
 

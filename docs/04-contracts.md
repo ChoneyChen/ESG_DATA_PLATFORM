@@ -27,7 +27,7 @@
 | clause_key、group_id、labels、definition | 稳定条款身份、导航组、短名字与核心定义；UI及阅读器消费 |
 | distinguish_from、exclusions、exact_labels | 概念边界、排除与精确别名；归单条所有 |
 | data_kind、value | quantitative/qualitative及目标值语义；定性没有数值规范单位 |
-| attributes | 属性ID→定义、读取指令、分类词典、补读词、local/report来源范围及可选value_pattern。分类代码用于目标冲突时须声明有证据别名的词表。value_pattern按本条语义约束已引用属性的字符串叶子，未声明时保留既有JSON值类型。可选 printed_scope_vocabulary 将实际口径编码关联到本条引用的阅读词组，可按印刷行名或同一行限定语确认水风险区域等实际范围 |
+| attributes | 属性ID→定义、读取指令、分类词典、补读词、local/report来源范围及可选value_pattern。分类代码用于目标冲突时须声明有证据别名的词表。value_pattern按本条语义约束已引用属性的字符串叶子，未声明时保留既有JSON值类型。可选 printed_scope_vocabulary 将实际口径编码关联到本条的一个或多个阅读词组，可按印刷行名或同一行限定语确认实际范围。词典含目标代码时，未找到其依据可使关系转为待确认；仅声明其他口径时，命中才判定差异 |
 | retrieval | 正负词、词组、来源优先级、锚点、候选类型和vocabulary_refs；检索从这里取得要求 |
 | reading | 通用算子、自然语言指令、规则和词典；解释器消费声明，不维护另一份指标分支 |
 | purposes | capture保留all_reported；enrichment指定可选字段；target_scope表达目标关系；comparison表达后续比较要求 |
@@ -56,6 +56,8 @@ SourceFact 包含原值、事实和来源标识、可选实际身份及页位置
 `ClauseCoverage.state` 描述读取执行情况。`disclosure_observations` 记录目标行或单元格明确说明的 `not_disclosed`、`not_applicable` 或 `not_available`，保留原话、PDF 页下标及适用行名和期间。同一条款可在不同期间同时包含原值和明示缺失。空白、无释义破折号及读取失败保留各自含义。已定位的缺失项可带 source_row_page_index、source_row_id、source_column_id，跨页附注的页号与适用数据行的页号分别保存。已有 IR 的 EvidenceRow.context_columns 提供原行上下文字格的列号及来源。旧记录缺少新增可选字段时继续按原形状读取。
 
 内部科研导出 `capture-research-1.3` 的覆盖表按冻结条款提供汇总行，保留读页限制、要求范围和已覆盖范围，另列逐期间明示状态。已有事实和读取未完成可以同时成立。科研比较使用双方观测及指定设计，返回适用范围、单位依据和逐项判断原因。
+
+显式重述登记在双方发表年已知时检查方向。首次登记把较早出版物指定为更正来源，返回 HTTP 422 和 `restatement_publication_order_conflict`。已有效登记关系的反向循环继续返回 HTTP 409。同年或发表年缺失时按操作者提供的更正依据处理。
 
 ## 端口及HTTP分工
 
